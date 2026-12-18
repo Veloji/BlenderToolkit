@@ -10,7 +10,7 @@ import json
 import os
 import sys
 
-ADDON_VERSION = "0.3.0"
+ADDON_VERSION = "0.4.0"
 CONVENTIONS_VERSION = 2              # VLJ_Map["veloji_schema"] (spec/blender_scene.md)
 MAX_RESULT_BYTES = 8 * 1024
 MAX_LONG_BYTES = 20000               # guide() and help()
@@ -754,6 +754,7 @@ def _build_version(job_id, *, job_folder=None, cache=None):
 
     import bpy
     from velojimaps import buildrec, hashing, mapdoc, safefs
+    from . import build_state
 
     doc = _doc()
     map_id, revision, based = _build_numbers(doc)
@@ -766,16 +767,19 @@ def _build_version(job_id, *, job_folder=None, cache=None):
         base = os.path.join(folder_of_blend, stem + ".veloji", "build")
         name = f"{built['mapId']}@{built['revision']}"
         final = os.path.join(base, name)
+        scenery_key = None
         if job_folder is not None:
             from .workers import checked_version, export_visual
             scenery = export_visual.checked_scene(doc, job_folder)
             from velojimaps_visual import mesh
             meshes = mesh.build_groups(scenery.meshes, cache=cache, prepared=True)
             fingerprint = checked_version.fingerprint(scenery, meshes, built["files"], based, files)
+            scenery_key = build_state.scenery_digest(scenery, checked=True)
             previous_result = checked_version.reuse(job_folder, final, fingerprint, cache)
             if (job_folder / "cancel").exists():
                 return {"ok": False, "error": "cancelled"}
             if previous_result:
+                build_state.remember(final, scenery_key)
                 return {**previous_result, "warnings": warnings, "issues": issues}
         incoming = os.path.join(base, ".incoming-" + job_id)
         out = safefs.OutputDir(incoming, require_empty=True)
@@ -833,6 +837,7 @@ def _build_version(job_id, *, job_folder=None, cache=None):
                       storedBytes=extra_bytes + sum(len(data) for data in built["files"].values()))
         if job_folder is not None:
             checked_version.remember(job_folder, final, fingerprint, cache, result)
+        build_state.remember(final, scenery_key)
     else:
         errors = [i for i in issues if i["severity"] == "error"]
         result.update(error=errors[0]["code"] if errors else "refused", fix=errors[0]["fix"] if errors else "")
@@ -880,36 +885,12 @@ def new_map(name, lat_deg, lon_deg, locale="en"):
     return {"epsg": epsg, "fix": "add a route: import_gpx or import_source"}
 
 
-def _last_build_source():
-    """The exported source's hashes that the newest build folder's build.json records (None without a build)."""
-    import bpy
-
-    from velojimaps import buildrec
-    if not bpy.data.filepath:
-        return None
-    folder, stem = _blend_paths()
-    base = os.path.join(folder, stem + ".veloji", "build")
-    if not os.path.isdir(base):
-        return None
-    newest = None
-    for name in os.listdir(base):
-        path = os.path.join(base, name)
-        if name.startswith(".") or not os.path.isfile(os.path.join(path, "build.json")):
-            continue
-        if newest is None or os.path.getmtime(path) > os.path.getmtime(newest):
-            newest = path
-    try:
-        return buildrec.read(newest)["source"] if newest else None
-    except buildrec.BadRecord:
-        return None
-
-
 @public("points, length, climb, steepest 50 m, start, segments with km, widths mode, frame, names, based-on "
         "version, changed since the last build")
 def summary():
     from velojimaps import analysis
 
-    from . import view
+    from . import build_state, view
     doc = _doc()
     route = doc["VLJ_Route"]
     pts = route["points"]
@@ -918,10 +899,6 @@ def summary():
     dist, length = view.distances(pts, route["cyclic"])
     vmap = doc["VLJ_Map"]
     start = next(m["properties"] for m in doc["VLJ_Markers"] if m["properties"]["veloji_type"] == "start")
-    from velojimaps import hashing, mapdoc
-    last = _last_build_source()
-    files = mapdoc.to_source(doc)
-    now = {"map.json": hashing.blob_id(files["map.json"]), "route.json": hashing.blob_id(files["route.json"])}
     based = vmap.get("veloji_based_on")
     return {"points": len(points), "lengthM": length / 1000.0, "loop": bool(route["cyclic"]),
             "climbM": a.climb_mm / 1000.0, "steepest50mPercent": a.max_grade_tenths / 10.0,
@@ -933,7 +910,7 @@ def summary():
             "frame": {"epsg": vmap["veloji_frame"]["epsg"], "origin": vmap["veloji_frame"]["origin"]},
             "name": vmap["veloji_name"], "mapId": vmap.get("veloji_map_id") or None,
             "basedOn": {"revision": based["revision"], "manifestSha256": based["manifestSha256"][:8]} if based else None,
-            "changedSinceLastBuild": None if last is None else last != now}
+            "changedSinceLastBuild": build_state.changed(doc)}
 
 
 @public("heights and widths over a stretch from_m to to_m (m), at most 100 rows")

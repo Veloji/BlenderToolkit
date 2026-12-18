@@ -15,12 +15,12 @@ from urllib.parse import urlsplit
 import zipfile
 
 FINGERPRINT = "50cb9419f76c04da467ba4bcbd02d89db37e87d8eba511ef43da2d26e9fabf10"
-KIT = "veloji-route-format-1.4.0.zip"
-ADDON = "veloji_maps-0.3.0-windows-x64.zip"
-SOURCE = "https://github.com/Veloji/BlenderToolkit/releases/download/v0.3.0/"
+KIT = "veloji-route-format-1.5.0.zip"
+ADDON = "veloji_maps-0.4.0-windows-x64.zip"
+SOURCE = "https://github.com/Veloji/BlenderToolkit/releases/download/v0.4.0/"
 SITE = "https://veloji.com/routes"
-KIT_SHA = "08885e54255a04ad6d49e3dfb587501e2ac75d7674e767d87fd3ba142065360c"
-ADDON_SHA = "1bb7caa7a71f31093a85a1ebea121ec17b86da99d196e85b9739afde6cac9be6"
+KIT_SHA = "5fecb561ba8d06b4bddb00df04fd0875768f694cfb7d46d973e7a5f28e3aeeaf"
+ADDON_SHA = "2183bf64321dc84317b83bc58b3571c7e32e3abf1295f57da00131db138a9688"
 
 
 def require(ok, message):
@@ -99,11 +99,11 @@ def main():
         require(all(not Path(n).is_absolute() and ".." not in Path(n).parts and "\\" not in n and ":" not in n
                     for n in z.namelist()), "Unexpected entry in kit")
         z.extractall(folder/"kit")
-    print("Verified Creator Kit 1.4.0 in", folder/"kit")
+    print("Verified Creator Kit 1.5.0 in", folder/"kit")
     if addon is not None:
         archive = folder / ADDON
         archive.write_bytes(addon)
-        print("Verified Veloji Maps 0.3.0 at", archive)
+        print("Verified Veloji Maps 0.4.0 at", archive)
     if args.blender:
         profile = folder/"profile"
         config = profile/"config"
@@ -126,4 +126,3 @@ if __name__ == "__main__":
         sys.exit(str(exc))
     except Exception as exc:
         sys.exit("Setup stopped (" + type(exc).__name__ + "). Check connectivity and the release page before retrying.")
-

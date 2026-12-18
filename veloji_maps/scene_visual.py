@@ -76,7 +76,7 @@ def _array(items, prop, width=1, dtype=np.float32):
     return data.reshape(-1, width) if width > 1 else data
 
 
-def image_pixels(image):
+def image_pixels(image, *, release=True):
     """Decode a linked image as top-row-first RGBA8. Limit temporary colour-conversion arrays to a strip."""
     from velojimaps_visual import VisualError
     if image.packed_file:
@@ -86,7 +86,7 @@ def image_pixels(image):
     linear_to_srgb = image.is_float and image.colorspace_settings.name == "sRGB"
     rgba = np.empty((height, width, 4), dtype=np.float32)
     image.pixels.foreach_get(rgba.reshape(-1))
-    if image.source == "FILE" and not image.is_dirty:
+    if release and image.source == "FILE" and not image.is_dirty:
         image.buffers_free()
     out = np.empty((height, width, 4), dtype=np.uint8)
     rows = max(1, 262144 // max(1, width))
@@ -375,7 +375,7 @@ def _triangulated_faces(mesh, sizes, indices):
     return new_sizes, indices[order], corners
 
 
-def read_mesh(obj, value, issues, payload=False):
+def read_mesh(obj, value, issues, payload=False, *, tangents=True):
     _unknown(obj, {"name", "group", "ground", "draw_mm", "need_mm"}, issues)
     evaluated = obj.evaluated_get(bpy.context.evaluated_depsgraph_get())
     mesh = evaluated.data
@@ -393,10 +393,10 @@ def read_mesh(obj, value, issues, payload=False):
             sizes, indices, corners = expanded
     if payload:
         positions = _array(mesh.vertices, "co", 3)
-        rows = _geometry(mesh, tangents=corners is None)
+        rows = _geometry(mesh, tangents=tangents and corners is None)
         if corners is not None:
             rows = {key: arr[corners] for key, arr in rows.items()}
-            if "uv0" in rows:
+            if tangents and "uv0" in rows:
                 _expanded_tangents(positions, rows, sizes)
     for index in np.unique(indices):
         material = obj.material_slots[int(index)].material if index < len(obj.material_slots) else None
@@ -414,8 +414,10 @@ def read_mesh(obj, value, issues, payload=False):
             "needMm": _key(obj, "need_mm", []), "drawMm": _key(obj, "draw_mm", None), "slots": slots}
 
 
-def read(doc, *, payload=False):
-    """Meshes are in object-name order. Geometry and decoded pixels are loaded only for a build."""
+def read(doc, *, payload=False, mesh_key=None):
+    """With mesh_key, reduce each evaluated mesh immediately and skip derived tangents."""
+    # Resolve pending parent edits before reading the splat frame, even without meshes.
+    bpy.context.evaluated_depsgraph_get()
     route = doc["VLJ_Route"]
     points = list(zip(*(route["points"][k] for k in scene.INT_KEYS)))
     lap = distance.dist_mm(points, route["cyclic"])[1] if len(points) > 1 else 0
@@ -431,7 +433,9 @@ def read(doc, *, payload=False):
             issues.append(source.refusal("visual_parts_not_supported_yet", obj.name, "use a splat block in VLJ_Splats"))
     for obj in _objects("VLJ_Scenery"):
         if obj.type == "MESH":
-            value.meshes.append(read_mesh(obj, value, issues, payload))
+            row = read_mesh(obj, value, issues, payload, tangents=mesh_key is None)
+            value.meshes.append(mesh_key(row) if mesh_key else row)
+            del row
         else:
             issues.append(source.refusal("visual_parts_not_supported_yet", obj.name, "use a mesh in VLJ_Scenery"))
     world = bpy.context.scene.world
