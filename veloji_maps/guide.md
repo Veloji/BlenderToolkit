@@ -9,25 +9,16 @@ the import result reports `steering_reset` and the app uses the common steering 
 
 ## Build editable scenery with Blender
 
-For 3D routes, prefer the offline Veloji Maps 0.2.0 add-on in Blender 5.3. Keep the .blend as the editable source.
+For 3D routes, prefer the offline Veloji Maps 0.3.0 add-on in Blender 5.3. Keep the .blend as the editable source.
 Route-only creators can use the Creator Kit directly. Without Blender, authors can still write the documented
 files themselves. Veloji MCP handles every upload. The Blender add-on needs no Veloji login.
 
 ## Install and connect
 
-1. Ask Veloji MCP for get_upload_limits and get_format_guide. For scenery, read the GitHub guide at get_format_guide.blender.source.
-   Get the Windows x64 (SSE4.1) ZIP and matching binary .sig from the GitHub release at get_format_guide.blender.release.
-   If the release information is missing, refresh Veloji. Never guess a download URL or install an unverified extension.
-   Verify the Creator Kit separately. Before installation compare the ZIP SHA-256 with get_format_guide.blender.windowsZipSha256.
-   Get the public key from https://veloji.com/routes#creator-release separately. The data-veloji-key attribute is base64 DER SubjectPublicKeyInfo. Decode to creator.der and run
-   `openssl pkey -pubin -inform DER -in creator.der -out creator.pem`. Then run
-   `openssl dgst -sha256 -verify creator.pem -signature veloji_maps-0.2.0-windows-x64.zip.sig veloji_maps-0.2.0-windows-x64.zip`.
-   Require Verified OK. If verification fails or the platform is unavailable, stop installation.
-2. With the creator's permission, use Edit → Preferences → Get Extensions → menu → Install from Disk.
-   Select the verified extension ZIP intact and enable Veloji Maps. For a test profile set BLENDER_USER_RESOURCES
-   to one new, empty absolute directory. Create that directory and its config subfolder before invoking
-   Blender, set BLENDER_USER_CONFIG to that config subfolder and reuse both settings for each command. Run
-   `blender --command extension install-file -r user_default -e ABSOLUTE_ZIP`.
+1. See the [installation instructions](https://github.com/Veloji/BlenderToolkit#install).
+   get_format_guide.blender.release identifies the matching signed GitHub release.
+   Use the verified Veloji installer for the Creator Kit and optional Blender extension.
+2. Keep the same Blender profile for the whole project. For a test use a separate profile.
 3. With a local Blender bridge, execute Python inside the intended window. Alternatively create a local script
    and use `blender --background --disable-autoexec --python-exit-code 1 --python ABSOLUTE_SCRIPT`.
    Keep the same process alive while polling jobs. Start in a fresh General scene. Use `import veloji_maps as v`.
@@ -72,23 +63,28 @@ result = v.set_material(mat.name, "mat.plain@1", {"colour": [820000,240000,10000
 assert result["ok"], result
 ```
 
-## Update through Veloji MCP
+## Keep the link to your map
 
-1. Run `python -I -B route.py check BUILD` in the verified Creator Kit. Direct validate currently accepts
-   route-only packs. Check scenery locally and with check_draft. Review credits and warnings.
-2. For a new route call create_draft_map once. For an update match list_maps and the project's existing ID.
-   Never create a copy or guess the next revision. Use reserve_draft and a fresh request ID for a new upload.
-3. Follow https://mcp.veloji.com/docs/format/upload.md. Run
-   `python -I -B route.py prepare BUILD NEW_FOLDER MAP_ID REVISION` with the returned reservation.
-   Use plan_draft, the verified sender, authorize_draft_sender and check_draft. Replan until all files pass.
-   Upload only the prepared manifest and referenced blobs. Keep the editable project and source files local.
-4. After commit_draft verify the revision, manifest hash and files with read_draft, and the course with
-   inspect_route. Call `v.record_upload(NEW_FOLDER, MAP_ID, REVISION, MANIFEST_SHA256)` using the server
-   receipt and the unchanged project. This saves the binding. Keep the prepared folder until that succeeds.
-   If a reply is lost, check list_maps and read_draft before attempting another upload.
-5. The result is a private draft. Existing riders keep their current version until publication.
-   Only publish after review_personal_publication and separate approval for that revision and audience.
+The folder returned by build_status is local. Its suffix is a working label, never a reservation.
+For edits, reopen the saved .blend, check v.summary() and match the existing map ID. Follow the
+[Creator Kit upload guide](https://mcp.veloji.com/docs/format/upload.md) for all MCP steps.
+Keep the prepared folder and the verified receipt. Back in the same Blender project, run this Python
+function from the add-on after the server read-back matches. No MCP tool is involved in this local step.
 
+```python
+import veloji_maps as v
+result = v.record_upload(NEW_FOLDER, MAP_ID, REVISION, MANIFEST_SHA256)
+assert result["ok"], result.get("error")
+```
+
+Reopen and check v.summary()["basedOn"]["revision"]. Keep the .blend and linked assets for future edits.
+A new private draft leaves the current ride unchanged.
+
+## Automatic triangulation
+
+Blender keeps the editable polygons. During export, simple flat caps and concave faces of 5 to 256
+corners use Blender's triangles and retain corner UVs, colours and materials. Repair crossed, folded or
+degenerate faces before exporting. Use a Triangulate modifier for larger faces.
 
 ## visual-parts
 
@@ -111,7 +107,7 @@ The scenery build opens the saved file in a background Blender process. Use `job
 If `visual_parts_not_supported_yet` identifies an object, check its type and the collection it belongs to.
 
 Use the Creator Kit and Veloji MCP to upload the finished folder. Check open reservations and new versions
-with get_upload_limits. Follow the MCP steps above. Keep the .blend and linked files local.
+with get_upload_limits. Follow the linked upload guide. Keep the .blend and linked files local.
 
 ## gpx
 

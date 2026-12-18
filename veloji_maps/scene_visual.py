@@ -279,14 +279,14 @@ def _material(mat, value, issues):
     return mat.name
 
 
-def _geometry(mesh):
+def _geometry(mesh, tangents=True):
     corners = _array(mesh.loops, "vertex_index", dtype=np.int32)
     rows = {"corners": corners, "normals": _array(mesh.corner_normals, "vector", 3)}
     for number, layer in enumerate(list(mesh.uv_layers)[:3]):
         uv = _array(layer.uv, "vector", 2)
         uv[:, 1] = np.float32(1) - uv[:, 1]
         rows[f"uv{number}"] = uv
-    if mesh.uv_layers:
+    if tangents and mesh.uv_layers:
         mesh.calc_tangents(uvmap=mesh.uv_layers[0].name)
         rows["tangents"] = _array(mesh.loops, "tangent", 3)
         rows["signs"] = _array(mesh.loops, "bitangent_sign")
@@ -299,6 +299,82 @@ def _geometry(mesh):
     return rows
 
 
+def _expanded_tangents(positions, rows, sizes):
+    # Blender rejects calc_tangents on n-gons. Give it only exported corners.
+    temp = bpy.data.meshes.new("Veloji temporary tangent mesh")
+    try:
+        temp.vertices.add(len(positions))
+        temp.vertices.foreach_set("co", positions.ravel())
+        temp.loops.add(len(rows["corners"]))
+        temp.loops.foreach_set("vertex_index", rows["corners"].ravel())
+        temp.polygons.add(len(sizes))
+        temp.polygons.foreach_set("loop_start", np.cumsum(sizes, dtype=np.int32)-sizes)
+        temp.polygons.foreach_set("use_smooth", np.ones(len(sizes), dtype=bool))
+        temp.update(calc_edges=True)
+        temp.normals_split_custom_set(rows["normals"].tolist())
+        uv = temp.uv_layers.new(name="UV0")
+        original = rows["uv0"].copy()
+        original[:, 1] = np.float32(1) - original[:, 1]
+        uv.uv.foreach_set("vector", original.ravel())
+        temp.calc_tangents(uvmap=uv.name)
+        rows["tangents"] = _array(temp.loops, "tangent", 3)
+        rows["signs"] = _array(temp.loops, "bitangent_sign")
+    finally:
+        bpy.data.meshes.remove(temp)
+
+
+def _triangulated_faces(mesh, sizes, indices):
+    """Expand only simple planar n-gons using Blender's evaluated loop indices."""
+    mesh.calc_loop_triangles()
+    faces = _array(mesh.loop_triangles, "polygon_index", dtype=np.int32)
+    loops = _array(mesh.loop_triangles, "loops", 3, np.int32)
+    selected = sizes > 4
+    if np.any(sizes < 3) or np.any(sizes > 256):
+        return None
+    xyz = _array(mesh.vertices, "co", 3).astype(np.float64)
+    verts = _array(mesh.loops, "vertex_index", dtype=np.int32)
+    starts = _array(mesh.polygons, "loop_start", dtype=np.int32)
+    offsets = np.r_[0, np.cumsum(sizes - 2, dtype=np.int64)]
+    if not np.array_equal(faces, np.repeat(np.arange(len(sizes)), sizes - 2)):
+        return None
+    for i in np.flatnonzero(selected):
+        pts = xyz[verts[starts[i]:starts[i]+sizes[i]]]
+        relative = pts - pts[0]
+        extent = np.max(np.abs(relative))
+        if not np.isfinite(extent) or extent <= 0:
+            return None
+        relative /= extent
+        normal = np.cross(relative, np.roll(relative, -1, axis=0)).sum(axis=0)
+        length = np.linalg.norm(normal)
+        if length < 1e-10:
+            return None
+        normal /= length
+        if np.max(np.abs(relative @ normal)) > 1e-5:
+            return None
+        # Reject crossed edges, zero area ears and ambiguous collinear outlines.
+        xy = np.delete(relative, np.argmax(np.abs(normal)), axis=1)
+        edge = np.roll(xy, -1, axis=0) - xy
+        delta = xy[None, :, :] - xy[:, None, :]
+        cross = edge[:, None, 0] * delta[:, :, 1] - edge[:, None, 1] * delta[:, :, 0]
+        spans = cross * np.roll(cross, -1, axis=1) <= 0
+        ii,jj = np.triu_indices(len(xy), 2)
+        separated = ((np.maximum(xy, xy+edge)[ii] < np.minimum(xy, xy+edge)[jj]) |
+                     (np.maximum(xy, xy+edge)[jj] < np.minimum(xy, xy+edge)[ii])).any(axis=1)
+        if np.any(spans[ii,jj] & spans[jj,ii] & ~separated & (jj-ii != len(xy)-1)):
+            return None
+        tri = relative[loops[offsets[i]:offsets[i+1]] - starts[i]]
+        if np.any((np.cross(tri[:,1]-tri[:,0], tri[:,2]-tri[:,0]) @ normal) <= 1e-12):
+            return None
+    # Keep authored triangles and quads on their existing export path.
+    order = np.repeat(np.arange(len(sizes)), np.where(selected, sizes-2, 1))
+    new_sizes = np.where(selected, 3, sizes)[order]
+    corners = np.empty(int(new_sizes.sum()), dtype=np.int32)
+    expand = np.repeat(selected[order], new_sizes)
+    corners[~expand] = np.flatnonzero(~np.repeat(selected, sizes))
+    corners[expand] = loops[selected[faces]].ravel()
+    return new_sizes, indices[order], corners
+
+
 def read_mesh(obj, value, issues, payload=False):
     _unknown(obj, {"name", "group", "ground", "draw_mm", "need_mm"}, issues)
     evaluated = obj.evaluated_get(bpy.context.evaluated_depsgraph_get())
@@ -306,12 +382,22 @@ def read_mesh(obj, value, issues, payload=False):
     sizes = _array(mesh.polygons, "loop_total", dtype=np.int32)
     indices = _array(mesh.polygons, "material_index", dtype=np.int32)
     slots = []
+    corners = None
     if np.any((sizes != 3) & (sizes != 4)):
-        issues.append(source.refusal("mesh_ngon", obj.name, "add a Triangulate modifier (Quad Method: Shortest Diagonal)"))
-        payload = False
+        expanded = _triangulated_faces(mesh, sizes, indices)
+        if expanded is None:
+            issues.append(source.refusal("mesh_ngon", obj.name,
+                "use simple planar faces of up to 256 corners or triangulate the invalid face manually"))
+            payload = False
+        else:
+            sizes, indices, corners = expanded
     if payload:
         positions = _array(mesh.vertices, "co", 3)
-        rows = _geometry(mesh)
+        rows = _geometry(mesh, tangents=corners is None)
+        if corners is not None:
+            rows = {key: arr[corners] for key, arr in rows.items()}
+            if "uv0" in rows:
+                _expanded_tangents(positions, rows, sizes)
     for index in np.unique(indices):
         material = obj.material_slots[int(index)].material if index < len(obj.material_slots) else None
         name = _material(material, value, issues)
