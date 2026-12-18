@@ -1,0 +1,686 @@
+{
+  "format": "veloji.routeRules",
+  "version": 1,
+  "about": "Every refusal of a finished version of a map with only a route, one value per rule, the same for every author. check table: the rule this table states; check reader: the reader's rule of that meaning, answered with readerCode. actor: who acts on the issue. A version's refusal is the reader's, else the first table row it breaks, in this order.",
+  "rules": [
+    {
+      "code": "start_grid_room",
+      "on": "routePart",
+      "check": "table",
+      "minMm": 20000,
+      "severity": "error",
+      "actor": "person",
+      "message": "On an open route the start gate is less than 20 m from the route's beginning, so the start grid has no room behind it.",
+      "fix": "Put the start gate at least 20 m along the route."
+    },
+    {
+      "code": "route_open_not_supported",
+      "on": "routePart",
+      "check": "table",
+      "closedLoop": true,
+      "severity": "error",
+      "actor": "person",
+      "message": "The route does not close: an open route (from one place to another) is not taken yet; only loops are.",
+      "fix": "Make the route a loop whose last point leads back to its first, and mark it closed (closedLoop true)."
+    },
+    {
+      "code": "route_too_many_points",
+      "on": "routePart",
+      "check": "table",
+      "max": 20000,
+      "severity": "error",
+      "actor": "claude",
+      "message": "The route has more than 20,000 points.",
+      "fix": "Space the points further apart (2 m or more) so the route has at most 20,000 points."
+    },
+    {
+      "code": "route_too_long",
+      "on": "routePart",
+      "check": "table",
+      "maxMm": 50000000,
+      "severity": "error",
+      "actor": "person",
+      "message": "The route is longer than 50 km.",
+      "fix": "Choose a route of at most 50 km."
+    },
+    {
+      "code": "route_too_short",
+      "on": "routePart",
+      "check": "table",
+      "minMm": 400000,
+      "severity": "error",
+      "actor": "person",
+      "message": "The route is shorter than 400 m.",
+      "fix": "Choose a route of at least 400 m."
+    },
+    {
+      "code": "route_width_range",
+      "on": "routePart",
+      "check": "table",
+      "minMm": 1000,
+      "maxMm": 20000,
+      "severity": "error",
+      "actor": "claude",
+      "message": "A ride width is under 1 m or over 20 m on one side (every per-point width, or the ride half width when the route part has no per-point widths).",
+      "fix": "Keep every ride width between 1,000 and 20,000 mm on each side."
+    },
+    {
+      "code": "gate_spacing",
+      "on": "routePart",
+      "check": "table",
+      "minMm": 5000,
+      "severity": "error",
+      "actor": "person",
+      "message": "A segment's gate is less than 5 m from another gate or from a row of the start grid.",
+      "fix": "Move the segment's start or end so every gate is at least 5 m from every other gate and from the start grid."
+    },
+    {
+      "code": "dist_model_mismatch",
+      "on": "routePart",
+      "check": "table",
+      "distanceModel": "ue-catmullrom-gl5@1",
+      "severity": "error",
+      "actor": "claude",
+      "message": "A stored distance (distMm at a point, or the length L) differs from the distance model's by at least 1 mm.",
+      "fix": "Compute the stored distances exactly by the route part's distance steps (ue-catmullrom-gl5@1)."
+    },
+    {
+      "code": "steering_not_default",
+      "on": "routePart",
+      "check": "table",
+      "steering": {
+        "gapMm": 500,
+        "lookAheadTimeMs": 1500,
+        "lookAheadMinMm": 5000,
+        "returnRateMilliDegPerM": 20000,
+        "returnMaxAngleMilliDeg": 20000,
+        "referenceBehindMm": 1000,
+        "referenceAheadMm": 3000,
+        "referenceAheadTimeMs": 400
+      },
+      "severity": "error",
+      "actor": "claude",
+      "message": "The auto-steering is not the one every map uses: the STEERING record holds a value other than its eight defaults.",
+      "fix": "Write the STEERING record with its eight defaults: gapMm 500, lookAheadTimeMs 1500, lookAheadMinMm 5000, returnRateMilliDegPerM 20000, returnMaxAngleMilliDeg 20000, referenceBehindMm 1000, referenceAheadMm 3000, referenceAheadTimeMs 400."
+    },
+    {
+      "code": "road_look",
+      "on": "manifest",
+      "check": "table",
+      "look": {
+        "master": "road.slab@1",
+        "sideInsetMm": 1000,
+        "depthMm": 6000
+      },
+      "severity": "error",
+      "actor": "claude",
+      "message": "The road look is not the one every map uses: master road.slab@1 with a side inset of 1,000 mm and a depth of 6,000 mm.",
+      "fix": "Write road.look as master road.slab@1, sideInsetMm 1000, depthMm 6000."
+    },
+    {
+      "code": "frame_scale",
+      "on": "manifest",
+      "check": "table",
+      "horizontalScalePpb": 1000000000,
+      "severity": "error",
+      "actor": "claude",
+      "message": "The frame's horizontal scale is not 1 (1,000,000,000 parts per billion).",
+      "fix": "Write the frame with horizontalScalePpb 1000000000."
+    },
+    {
+      "code": "credit_text",
+      "on": "manifest",
+      "check": "table",
+      "texts": {
+        "copernicus.glo30@1": "Copernicus DEM GLO-30 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018, provided under COPERNICUS by the European Union and ESA",
+        "osm.odbl@1": "© OpenStreetMap contributors",
+        "usda.naip@1": "U.S. Department of Agriculture, National Agriculture Imagery Program (NAIP)",
+        "usgs.3dep@1": "U.S. Geological Survey 3D Elevation Program"
+      },
+      "severity": "error",
+      "actor": "claude",
+      "message": "A credit's text is not the catalogue's text for its key.",
+      "fix": "Write each credit's text exactly as the catalogue gives it for its key."
+    },
+    {
+      "code": "name_reserved",
+      "on": "names",
+      "check": "table",
+      "words": [
+        "veloji",
+        "airo",
+        "official",
+        "olympic",
+        "paralympic"
+      ],
+      "severity": "error",
+      "actor": "person",
+      "message": "A name holds a reserved word: Veloji, AiRO, Official, Olympic or Paralympic, as a whole word in any case.",
+      "fix": "Choose a name without the words Veloji, AiRO, Official, Olympic and Paralympic."
+    },
+    {
+      "code": "object_type_changed",
+      "on": "manifest",
+      "check": "table",
+      "against": "the map's earlier versions",
+      "severity": "error",
+      "actor": "claude",
+      "message": "An object id that an earlier version of this map used has another type now.",
+      "fix": "Keep each object id's type across the map's versions; give a new object a new id."
+    },
+    {
+      "code": "points_too_close",
+      "on": "routePart",
+      "check": "reader",
+      "readerCode": "profile_value",
+      "minMm": 10,
+      "severity": "error",
+      "actor": "claude",
+      "message": "Two neighbouring points are closer than 10 mm.",
+      "fix": "Keep neighbouring points at least 10 mm apart."
+    },
+    {
+      "code": "points_loop_repeat",
+      "on": "routePart",
+      "check": "reader",
+      "readerCode": "profile_value",
+      "severity": "error",
+      "actor": "claude",
+      "message": "A loop repeats its first point as its last.",
+      "fix": "Leave the first point out at the end: a loop closes by itself."
+    },
+    {
+      "code": "route_too_many_segments",
+      "on": "routePart",
+      "check": "reader",
+      "readerCode": "profile_value",
+      "max": 64,
+      "severity": "error",
+      "actor": "person",
+      "message": "The route has more than 64 segments.",
+      "fix": "Keep at most 64 segments."
+    },
+    {
+      "code": "steering_out_of_range",
+      "on": "routePart",
+      "check": "reader",
+      "readerCode": "profile_value",
+      "ranges": [
+        {
+          "name": "gapMm",
+          "min": 0,
+          "max": 10000
+        },
+        {
+          "name": "lookAheadTimeMs",
+          "min": 0,
+          "max": 60000
+        },
+        {
+          "name": "lookAheadMinMm",
+          "min": 0,
+          "max": 1000000
+        },
+        {
+          "name": "returnRateMilliDegPerM",
+          "min": 0,
+          "max": 1000000
+        },
+        {
+          "name": "returnMaxAngleMilliDeg",
+          "min": 0,
+          "max": 90000
+        },
+        {
+          "name": "referenceBehindMm",
+          "min": 0,
+          "max": 1000000
+        },
+        {
+          "name": "referenceAheadMm",
+          "min": 0,
+          "max": 1000000
+        },
+        {
+          "name": "referenceAheadTimeMs",
+          "min": 0,
+          "max": 60000
+        }
+      ],
+      "severity": "error",
+      "actor": "claude",
+      "message": "An auto-steering value is outside its range.",
+      "fix": "Keep each auto-steering value within the range the route part allows for it."
+    },
+    {
+      "code": "name_rules",
+      "on": "names",
+      "check": "reader",
+      "readerCode": "text_rules",
+      "severity": "error",
+      "actor": "person",
+      "message": "A name breaks the name rules: 1 to 64 characters after NFC, not blank, only characters of Unicode 14.0, no control or format character.",
+      "fix": "Choose a name of 1 to 64 visible characters of Unicode 14.0, written in NFC."
+    },
+    {
+      "code": "blob_format",
+      "on": "manifest",
+      "check": "reader",
+      "readerCode": "blob_format",
+      "severity": "error",
+      "actor": "claude",
+      "message": "A file's format is one this store does not read.",
+      "fix": "Use only the formats and codecs the store reads."
+    },
+    {
+      "code": "capability",
+      "on": "manifest",
+      "check": "reader",
+      "readerCode": "capability",
+      "severity": "error",
+      "actor": "claude",
+      "message": "The manifest requires a capability this store does not read.",
+      "fix": "Require only the capabilities the content needs, from those the upload protocol names."
+    },
+    {
+      "code": "format",
+      "on": "manifest",
+      "check": "reader",
+      "readerCode": "format",
+      "severity": "error",
+      "actor": "claude",
+      "message": "The manifest breaks the format's rules (format).",
+      "fix": "Write the manifest as the format gives it."
+    },
+    {
+      "code": "frame_mismatch",
+      "on": "routePart",
+      "check": "reader",
+      "readerCode": "frame_mismatch",
+      "severity": "error",
+      "actor": "claude",
+      "message": "The route part breaks the route part's rules (frame_mismatch).",
+      "fix": "Write the route part exactly as vrp@1 gives it."
+    },
+    {
+      "code": "hash_blob",
+      "on": "routePart",
+      "check": "reader",
+      "readerCode": "hash_blob",
+      "severity": "error",
+      "actor": "claude",
+      "message": "A hash does not match the bytes it names (hash_blob).",
+      "fix": "Name every file by the SHA-256 of its exact bytes and give its exact size."
+    },
+    {
+      "code": "hash_format",
+      "on": "manifest",
+      "check": "reader",
+      "readerCode": "hash_format",
+      "severity": "error",
+      "actor": "claude",
+      "message": "A hash does not match the bytes it names (hash_format).",
+      "fix": "Name every file by the SHA-256 of its exact bytes and give its exact size."
+    },
+    {
+      "code": "hash_gameplay",
+      "on": "routePart",
+      "check": "reader",
+      "readerCode": "hash_gameplay",
+      "severity": "error",
+      "actor": "claude",
+      "message": "A hash does not match the bytes it names (hash_gameplay).",
+      "fix": "Name every file by the SHA-256 of its exact bytes and give its exact size."
+    },
+    {
+      "code": "hash_manifest",
+      "on": "manifest",
+      "check": "reader",
+      "readerCode": "hash_manifest",
+      "severity": "error",
+      "actor": "claude",
+      "message": "A hash does not match the bytes it names (hash_manifest).",
+      "fix": "Name every file by the SHA-256 of its exact bytes and give its exact size."
+    },
+    {
+      "code": "id_duplicate",
+      "on": "manifest",
+      "check": "reader",
+      "readerCode": "id_duplicate",
+      "severity": "error",
+      "actor": "claude",
+      "message": "An id is not of its form or is used twice (id_duplicate).",
+      "fix": "Write map ids as lowercase ULIDs and object ids as uppercase ULIDs, each once."
+    },
+    {
+      "code": "id_format",
+      "on": "manifest",
+      "check": "reader",
+      "readerCode": "id_format",
+      "severity": "error",
+      "actor": "claude",
+      "message": "An id is not of its form or is used twice (id_format).",
+      "fix": "Write map ids as lowercase ULIDs and object ids as uppercase ULIDs, each once."
+    },
+    {
+      "code": "join_mismatch",
+      "on": "routePart",
+      "check": "reader",
+      "readerCode": "join_mismatch",
+      "severity": "error",
+      "actor": "claude",
+      "message": "The route part breaks the route part's rules (join_mismatch).",
+      "fix": "Write the route part exactly as vrp@1 gives it."
+    },
+    {
+      "code": "json_case_variant_key",
+      "on": "manifest",
+      "check": "reader",
+      "readerCode": "json_case_variant_key",
+      "severity": "error",
+      "actor": "claude",
+      "message": "The manifest is not well-formed or not canonical JSON (json_case_variant_key).",
+      "fix": "Write the manifest as canonical JSON: UTF-8, keys sorted, no white space, integers only."
+    },
+    {
+      "code": "json_depth",
+      "on": "manifest",
+      "check": "reader",
+      "readerCode": "json_depth",
+      "severity": "error",
+      "actor": "claude",
+      "message": "The manifest is not well-formed or not canonical JSON (json_depth).",
+      "fix": "Write the manifest as canonical JSON: UTF-8, keys sorted, no white space, integers only."
+    },
+    {
+      "code": "json_duplicate_key",
+      "on": "manifest",
+      "check": "reader",
+      "readerCode": "json_duplicate_key",
+      "severity": "error",
+      "actor": "claude",
+      "message": "The manifest is not well-formed or not canonical JSON (json_duplicate_key).",
+      "fix": "Write the manifest as canonical JSON: UTF-8, keys sorted, no white space, integers only."
+    },
+    {
+      "code": "json_key",
+      "on": "manifest",
+      "check": "reader",
+      "readerCode": "json_key",
+      "severity": "error",
+      "actor": "claude",
+      "message": "The manifest is not well-formed or not canonical JSON (json_key).",
+      "fix": "Write the manifest as canonical JSON: UTF-8, keys sorted, no white space, integers only."
+    },
+    {
+      "code": "json_noncanonical",
+      "on": "manifest",
+      "check": "reader",
+      "readerCode": "json_noncanonical",
+      "severity": "error",
+      "actor": "claude",
+      "message": "The manifest is not well-formed or not canonical JSON (json_noncanonical).",
+      "fix": "Write the manifest as canonical JSON: UTF-8, keys sorted, no white space, integers only."
+    },
+    {
+      "code": "json_nul",
+      "on": "manifest",
+      "check": "reader",
+      "readerCode": "json_nul",
+      "severity": "error",
+      "actor": "claude",
+      "message": "The manifest is not well-formed or not canonical JSON (json_nul).",
+      "fix": "Write the manifest as canonical JSON: UTF-8, keys sorted, no white space, integers only."
+    },
+    {
+      "code": "json_null",
+      "on": "manifest",
+      "check": "reader",
+      "readerCode": "json_null",
+      "severity": "error",
+      "actor": "claude",
+      "message": "The manifest is not well-formed or not canonical JSON (json_null).",
+      "fix": "Write the manifest as canonical JSON: UTF-8, keys sorted, no white space, integers only."
+    },
+    {
+      "code": "json_number",
+      "on": "manifest",
+      "check": "reader",
+      "readerCode": "json_number",
+      "severity": "error",
+      "actor": "claude",
+      "message": "The manifest is not well-formed or not canonical JSON (json_number).",
+      "fix": "Write the manifest as canonical JSON: UTF-8, keys sorted, no white space, integers only."
+    },
+    {
+      "code": "json_size",
+      "on": "manifest",
+      "check": "reader",
+      "readerCode": "json_size",
+      "severity": "error",
+      "actor": "claude",
+      "message": "The manifest is not well-formed or not canonical JSON (json_size).",
+      "fix": "Write the manifest as canonical JSON: UTF-8, keys sorted, no white space, integers only."
+    },
+    {
+      "code": "json_syntax",
+      "on": "manifest",
+      "check": "reader",
+      "readerCode": "json_syntax",
+      "severity": "error",
+      "actor": "claude",
+      "message": "The manifest is not well-formed or not canonical JSON (json_syntax).",
+      "fix": "Write the manifest as canonical JSON: UTF-8, keys sorted, no white space, integers only."
+    },
+    {
+      "code": "json_utf8",
+      "on": "manifest",
+      "check": "reader",
+      "readerCode": "json_utf8",
+      "severity": "error",
+      "actor": "claude",
+      "message": "The manifest is not well-formed or not canonical JSON (json_utf8).",
+      "fix": "Write the manifest as canonical JSON: UTF-8, keys sorted, no white space, integers only."
+    },
+    {
+      "code": "object_type",
+      "on": "routePart",
+      "check": "reader",
+      "readerCode": "object_type",
+      "severity": "error",
+      "actor": "claude",
+      "message": "The route part holds an object type this store does not read.",
+      "fix": "Use only the object types core.start and core.segment."
+    },
+    {
+      "code": "pack_format",
+      "on": "manifest",
+      "check": "reader",
+      "readerCode": "pack_format",
+      "severity": "error",
+      "actor": "claude",
+      "message": "The manifest's packFormat is one this store does not read.",
+      "fix": "Write packFormat 1.0."
+    },
+    {
+      "code": "pin_format",
+      "on": "manifest",
+      "check": "reader",
+      "readerCode": "pin_format",
+      "severity": "error",
+      "actor": "claude",
+      "message": "The version does not match the pin it is given (pin_format).",
+      "fix": "Write the manifest again from the files as they are."
+    },
+    {
+      "code": "pin_mismatch",
+      "on": "manifest",
+      "check": "reader",
+      "readerCode": "pin_mismatch",
+      "severity": "error",
+      "actor": "claude",
+      "message": "The version does not match the pin it is given (pin_mismatch).",
+      "fix": "Write the manifest again from the files as they are."
+    },
+    {
+      "code": "profile_bounds",
+      "on": "routePart",
+      "check": "reader",
+      "readerCode": "profile_bounds",
+      "severity": "error",
+      "actor": "claude",
+      "message": "The route part breaks the route part's rules (profile_bounds).",
+      "fix": "Write the route part exactly as vrp@1 gives it."
+    },
+    {
+      "code": "profile_format",
+      "on": "routePart",
+      "check": "reader",
+      "readerCode": "profile_format",
+      "severity": "error",
+      "actor": "claude",
+      "message": "The route part's format version is one this store does not read.",
+      "fix": "Write the route part as vrp@1."
+    },
+    {
+      "code": "profile_header",
+      "on": "routePart",
+      "check": "reader",
+      "readerCode": "profile_header",
+      "severity": "error",
+      "actor": "claude",
+      "message": "The route part breaks the route part's rules (profile_header).",
+      "fix": "Write the route part exactly as vrp@1 gives it."
+    },
+    {
+      "code": "profile_order",
+      "on": "routePart",
+      "check": "reader",
+      "readerCode": "profile_order",
+      "severity": "error",
+      "actor": "claude",
+      "message": "The route part breaks the route part's rules (profile_order).",
+      "fix": "Write the route part exactly as vrp@1 gives it."
+    },
+    {
+      "code": "profile_padding",
+      "on": "routePart",
+      "check": "reader",
+      "readerCode": "profile_padding",
+      "severity": "error",
+      "actor": "claude",
+      "message": "The route part breaks the route part's rules (profile_padding).",
+      "fix": "Write the route part exactly as vrp@1 gives it."
+    },
+    {
+      "code": "profile_reserved",
+      "on": "routePart",
+      "check": "reader",
+      "readerCode": "profile_reserved",
+      "severity": "error",
+      "actor": "claude",
+      "message": "The route part breaks the route part's rules (profile_reserved).",
+      "fix": "Write the route part exactly as vrp@1 gives it."
+    },
+    {
+      "code": "profile_role",
+      "on": "routePart",
+      "check": "reader",
+      "readerCode": "profile_role",
+      "severity": "error",
+      "actor": "claude",
+      "message": "The route part breaks the route part's rules (profile_role).",
+      "fix": "Write the route part exactly as vrp@1 gives it."
+    },
+    {
+      "code": "profile_size",
+      "on": "routePart",
+      "check": "reader",
+      "readerCode": "profile_size",
+      "severity": "error",
+      "actor": "claude",
+      "message": "The route part breaks the route part's rules (profile_size).",
+      "fix": "Write the route part exactly as vrp@1 gives it."
+    },
+    {
+      "code": "profile_value",
+      "on": "routePart",
+      "check": "reader",
+      "readerCode": "profile_value",
+      "severity": "error",
+      "actor": "claude",
+      "message": "The route part breaks the route part's rules (profile_value).",
+      "fix": "Write the route part exactly as vrp@1 gives it."
+    },
+    {
+      "code": "record_gameplay_unknown",
+      "on": "routePart",
+      "check": "reader",
+      "readerCode": "record_gameplay_unknown",
+      "severity": "error",
+      "actor": "claude",
+      "message": "The route part holds a gameplay record this store does not read.",
+      "fix": "Write only the records of vrp@1."
+    },
+    {
+      "code": "record_version",
+      "on": "routePart",
+      "check": "reader",
+      "readerCode": "record_version",
+      "severity": "error",
+      "actor": "claude",
+      "message": "A record of the route part has a version this store does not read.",
+      "fix": "Write every record at the version vrp@1 gives."
+    },
+    {
+      "code": "route_count",
+      "on": "routePart",
+      "check": "reader",
+      "readerCode": "route_count",
+      "severity": "error",
+      "actor": "claude",
+      "message": "The version holds more than one route.",
+      "fix": "Write exactly one route, main."
+    },
+    {
+      "code": "route_open",
+      "on": "routePart",
+      "check": "reader",
+      "readerCode": "route_open",
+      "severity": "error",
+      "actor": "claude",
+      "message": "The route part is an open route, which this reader does not read.",
+      "fix": "Make the route a loop."
+    },
+    {
+      "code": "schema",
+      "on": "manifest",
+      "check": "reader",
+      "readerCode": "schema",
+      "severity": "error",
+      "actor": "claude",
+      "message": "The manifest breaks the format's rules (schema).",
+      "fix": "Write the manifest as the format gives it."
+    },
+    {
+      "code": "size_blob",
+      "on": "routePart",
+      "check": "reader",
+      "readerCode": "size_blob",
+      "severity": "error",
+      "actor": "claude",
+      "message": "A hash does not match the bytes it names (size_blob).",
+      "fix": "Name every file by the SHA-256 of its exact bytes and give its exact size."
+    },
+    {
+      "code": "text_rules",
+      "on": "names",
+      "check": "reader",
+      "readerCode": "text_rules",
+      "severity": "error",
+      "actor": "claude",
+      "message": "A name or a text holds a character the format refuses (text_rules).",
+      "fix": "Write names and texts in NFC, only with characters of Unicode 14.0, no control or format character."
+    }
+  ]
+}

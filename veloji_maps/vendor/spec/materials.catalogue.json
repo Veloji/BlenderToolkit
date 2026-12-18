@@ -1,0 +1,90 @@
+{
+  "format": "veloji.materialCatalogue",
+  "materials": [
+    {
+      "fallback": "mat.plain@1",
+      "key": "mat.building@1",
+      "minApp": "0.40",
+      "params": {},
+      "preview": "VLJ_Building@1",
+      "textures": {}
+    },
+    {
+      "fallback": "mat.plain@1",
+      "key": "mat.concrete@1",
+      "minApp": "0.40",
+      "params": {},
+      "preview": "VLJ_Concrete@1",
+      "textures": {
+        "paint": {
+          "colour": "linear",
+          "maxSize": 4096,
+          "required": false
+        }
+      }
+    },
+    {
+      "fallback": "mat.plain@1",
+      "key": "mat.far@1",
+      "minApp": "0.40",
+      "params": {},
+      "preview": "VLJ_Far@1",
+      "textures": {}
+    },
+    {
+      "fallback": "mat.plain@1",
+      "key": "mat.ground@1",
+      "minApp": "0.40",
+      "params": {},
+      "preview": "VLJ_Ground@1",
+      "textures": {
+        "photo": {
+          "colour": "srgb",
+          "maxSize": 8192,
+          "required": true
+        }
+      }
+    },
+    {
+      "fallback": "mat.plain@1",
+      "key": "mat.plain@1",
+      "minApp": "0.40",
+      "params": {
+        "colour": {
+          "default": [
+            800000,
+            800000,
+            800000,
+            1000000
+          ],
+          "max": 1000000,
+          "min": 0,
+          "type": "rgbaE6"
+        },
+        "roughness": {
+          "default": 1000000,
+          "max": 1000000,
+          "min": 0,
+          "type": "e6"
+        }
+      },
+      "preview": "VLJ_Plain@1",
+      "textures": {}
+    },
+    {
+      "fallback": "mat.plain@1",
+      "key": "mat.road@1",
+      "minApp": "0.40",
+      "params": {},
+      "preview": "VLJ_Road@1",
+      "textures": {
+        "paint": {
+          "colour": "linear",
+          "maxSize": 4096,
+          "required": false
+        }
+      }
+    }
+  ],
+  "version": 1
+}

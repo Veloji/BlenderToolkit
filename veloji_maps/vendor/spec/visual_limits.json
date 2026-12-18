@@ -1,0 +1,28 @@
+{
+  "changes": [
+    "2026-11-29 S1.9b: first version, the numbers of FV/VISUAL.md section 10, provisional until S3.9",
+    "2026-11-29 S1.10: splatScaleMaxCm 7000, the splat scale cap (S1.10, 2026-11-29), one cap for every author"
+  ],
+  "format": "veloji.visualLimits",
+  "limits": {
+    "decodesAtOnceMax": 2,
+    "fileRawBytesMax": 33554432,
+    "fileStoredBytesMax": 16777216,
+    "indexFilesMax": 4096,
+    "indexRawBytesMax": 1048576,
+    "lodsPerBlockMax": 4,
+    "mapVisualBytesMax": 2147483648,
+    "meshIndicesMax": 1048576,
+    "meshVerticesMax": 262144,
+    "residentMeshVerticesMax": 1000000,
+    "residentSampleStepMm": 1000,
+    "residentSplatsMax": 6000000,
+    "residentTextureBytesMax": 268435456,
+    "splatBlocksMax": 1024,
+    "splatScaleMaxCm": 7000,
+    "splatsPerFileMax": 500000,
+    "textureSideMax": 8192,
+    "textureUploadsPerFrameMax": 1
+  },
+  "version": 1
+}

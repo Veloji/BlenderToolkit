@@ -1,0 +1,54 @@
+{
+ "about": "The pin of ARM's ASTC encoder astcenc (Apache-2.0; S3.4.1, R76, R118). The zips and binaries stay outside Git; each platform's binary to ship is unpacked to <tools>/<platform>/<file> and checked against its sha256 before every run. The SSE4.1 builds are shipped: on Windows x64 they gave the same bytes as the AVX2 and SSE2 builds, run to run and with any number of threads, and run on more processors than AVX2. macos-arm64 and macos-x64 both ship the universal binary of the macOS zip unchanged.",
+ "binaries": {
+  "linux-x64": {
+   "bytes": 4007880,
+   "file": "astcenc-sse4.1",
+   "member": "bin/astcenc-sse4.1",
+   "sha256": "d731df80747923ab8d4c87b55300848d44f967d69fd6b2212b102b2c7d83e8ef",
+   "zip": "astcenc-5.7.1-linux-x64.zip"
+  },
+  "macos-arm64": {
+   "bytes": 2245936,
+   "file": "astcenc",
+   "member": "bin/astcenc",
+   "sha256": "f0dacc8e079bbfeaa5c807783e8c46269e14e3cee398096b5d4ba64229e024a0",
+   "zip": "astcenc-5.7.1-macos-universal.zip"
+  },
+  "macos-x64": {
+   "bytes": 2245936,
+   "file": "astcenc",
+   "member": "bin/astcenc",
+   "sha256": "f0dacc8e079bbfeaa5c807783e8c46269e14e3cee398096b5d4ba64229e024a0",
+   "zip": "astcenc-5.7.1-macos-universal.zip"
+  },
+  "windows-x64": {
+   "bytes": 1070120,
+   "file": "astcenc-sse4.1.exe",
+   "member": "bin/astcenc-sse4.1.exe",
+   "sha256": "94211fdf11be536a0fff8415d3b128327a7c3b3877f2436476d967303a4372dc",
+   "zip": "astcenc-5.7.1-windows-x64.zip"
+  }
+ },
+ "format": "veloji.astcencPin",
+ "licence": "Apache-2.0",
+ "source": "https://github.com/ARM-software/astc-encoder/releases/tag/5.7.1",
+ "version": "5.7.1",
+ "zips": {
+  "astcenc-5.7.1-linux-x64.zip": {
+   "bytes": 3634756,
+   "sha256": "f1d576f0801e7701548da78d782f4bf70dfde3673a238d1a2ac0ebd3511b2f37",
+   "url": "https://github.com/ARM-software/astc-encoder/releases/download/5.7.1/astcenc-5.7.1-linux-x64.zip"
+  },
+  "astcenc-5.7.1-macos-universal.zip": {
+   "bytes": 1065514,
+   "sha256": "cb2dd75e33fcc12ebaae9e2230649e30da10c152b029a6d2f3440f6d45ed5c45",
+   "url": "https://github.com/ARM-software/astc-encoder/releases/download/5.7.1/astcenc-5.7.1-macos-universal.zip"
+  },
+  "astcenc-5.7.1-windows-x64.zip": {
+   "bytes": 1661795,
+   "sha256": "117ed7cc2b0cc4f3d5774eaa1bde3a2ba75695c2f490e84e4a08d1726c963db8",
+   "url": "https://github.com/ARM-software/astc-encoder/releases/download/5.7.1/astcenc-5.7.1-windows-x64.zip"
+  }
+ }
+}
