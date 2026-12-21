@@ -26,6 +26,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 _PROCS = {}                       # job id -> Popen (jobs this Blender started)
 _KINDS = {"shape_gpx": os.path.join(HERE, "workers", "shape_gpx.py"),
           "inspect": os.path.join(HERE, "workers", "inspect_build.py"),
+          "quest": os.path.join(HERE, "quest_jobs.py"),
           "build": os.path.join(HERE, "workers", "export_visual.py")}
 _APPLY = {}                       # kind -> function(result) -> dict, run on the main thread
 _TEST_ROOT = [None]
@@ -128,7 +129,7 @@ def start_job(kind, args, snapshot=False, *, saved_file=False):
             scene_file = os.path.join(jdir, "snapshot.blend")
             bpy.ops.wm.save_as_mainfile(filepath=scene_file, copy=True)
         cmd = [bpy.app.binary_path, "--background", "--factory-startup", "--disable-autoexec"]
-        if kind == "build":
+        if kind in ("build", "quest"):
             # Blender's parallel tangent reductions can round the same corner differently between exports.
             cmd.extend(["--threads", "1"])
         cmd.extend([scene_file, "--python-exit-code", "1", "--python", _KINDS[kind], "--", jdir, *child_path()])
@@ -312,11 +313,12 @@ def job_wait(job_id, max_s=0):
     return check_is_finished
 
 
-def running():
+def running(kind=None):
     base = root()
     if base is None or not os.path.isdir(base):
         return 0
-    return sum(1 for job_id in list(_PROCS) if (_state(job_id) or {}).get("state") == "running")
+    return sum(1 for job_id in list(_PROCS) if (st := _state(job_id)) and st["state"] == "running"
+               and (kind is None or st["meta"]["kind"] == kind))
 
 
 def _launch_blender(folder, command):

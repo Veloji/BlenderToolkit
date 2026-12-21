@@ -30,7 +30,7 @@ def main():
             raise ValueError("Use a checkout without links")
         if path.is_file() and path.suffix in {".md", ".py", ".txt", ".json", ".toml"}:
             files[path.relative_to(SRC).as_posix()] = path.read_bytes()
-    target = ROOT / "veloji_maps-0.5.0-windows-x64.zip"
+    target = ROOT / "veloji_maps-0.6.0-windows-x64.zip"
     with zipfile.ZipFile(target, "x") as out:
         for name, data in sorted(files.items()):
             info = zipfile.ZipInfo(name)

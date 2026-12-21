@@ -2,7 +2,7 @@
 
 Create an editable cycling route with 3D scenery in Blender. Add landmarks, adjust the course and timed segments, then build a map that Veloji can check and load. The project stays on your computer.
 
-**[Download Veloji Maps 0.5.0 for Windows x64](https://github.com/Veloji/BlenderToolkit/releases/tag/v0.5.0)** · [Guide for AI assistants](veloji_maps/guide.md) · [Connect to Veloji MCP](https://mcp.veloji.com/docs)
+**[Download Veloji Maps 0.6.0 for Windows x64](https://github.com/Veloji/BlenderToolkit/releases/tag/v0.6.0)** · [Guide for AI assistants](veloji_maps/guide.md) · [Connect to Veloji MCP](https://mcp.veloji.com/docs)
 
 This release targets Blender 5.3 on Windows x64 with SSE4.1. The add-on works offline. A local AI assistant can use it through a Blender bridge or a background Blender process. Use [the Creator Kit](https://mcp.veloji.com/docs/format) directly if you prefer to create a route without Blender.
 
@@ -19,14 +19,80 @@ Use Python 3.11 or newer. Python 3.13 is the tested Windows version. Open [Veloj
 Use Python 3.13 and OpenSSL or Git for Windows. Choose one of the following options in a fresh directory. The installer refuses to overwrite a previous installation.
 
 - `python -I -B setup_veloji.py VelojiTools` downloads, verifies and unpacks Creator Kit 1.6.0.
-- Add `--scenery` to also download and verify Veloji Maps 0.5.0. In Blender 5.3 choose **Edit → Preferences → Get Extensions → menu → Install from Disk** and select the verified extension ZIP intact.
+- Add `--scenery` to also download and verify Veloji Maps 0.6.0. In Blender 5.3 choose **Edit → Preferences → Get Extensions → menu → Install from Disk** and select the verified extension ZIP intact.
 - For a fresh test instead, use `python -I -B setup_veloji.py VelojiTest --blender "C:/Program Files/Blender Foundation/Blender 5.3/blender.exe"`. This installs the extension in a new local profile. Keep the two printed environment variables active for each Blender invocation. Leave out `--factory-startup` so Blender loads the extension.
 
-GitHub's source archives omit the texture encoder. Use the signed Windows x64 ZIP to install the extension. SHA-256 `6f37e428316c37409d220c0668afe148d6160a35d09c5c85f0fe3dcae68ff573`.
+GitHub's source archives omit the texture encoder. Use the signed Windows x64 ZIP to install the extension. SHA-256 `64c7bc2f1f319ef6f3c67314b554dd7b6fd8498616dffa94d0a29cd027dcc18b`.
 
 ## Make an editable route
 
 Read the [Blender guide](veloji_maps/guide.md) for authoring, checks and recording a verified revision. The [Creator Kit upload guide](https://mcp.veloji.com/docs/format/upload.md) covers transfer through Veloji MCP. Preserve the .blend file and linked assets for edits.
+
+## Test a local build on Quest
+
+[Quest testing guide for headset owners and AI agents](QUEST.md)
+
+Start with [the owner and agent checklist](veloji_maps/guide.md#quest-setup) or call
+`v.guide("quest-setup")` inside Blender. In the Veloji sidebar use **Test on Quest** for a solo ride
+or **Benchmark** for four timed sections. Remove the headset before Benchmark. It moves the camera.
+Both require the ordinary Veloji Store update with Creator support, a USB data cable, Developer Mode
+and an authorized ADB connection. The agent can check readiness with `v.quest_status()`. After a
+successful local build, call `v.test_on_quest()` or `v.benchmark()` and poll `v.quest_job()`.
+The add-on cannot join a match, control an existing game, install an APK or publish a map.
+
+## Wall facades
+
+In Edit Mode, select the upright rectangular wall faces of one static mesh in `VLJ_Scenery`.
+Return to Object Mode. Open **3D Viewport → Veloji → Map Selected Walls** to review the count and
+area, choose a style and tint, and apply. Faces need level bases. Leave roofs unselected and assign
+their materials first. Finish modifiers and apply any intended scaling before mapping.
+
+```python
+import veloji_maps as v
+options = dict(kind="apartments", seed=.35, colour=[.62, .48, .33, 1.])
+preview = v.prepare_facades("Block", **options)
+assert preview["ok"], preview
+result = v.prepare_facades("Block", **options, apply=True)
+assert result["ok"], result
+```
+
+The six styles, numbered 0–5, are `house`, `apartments`, `shops`, `offices`, `industrial` and `blank`.
+Use linear RGBA and a seed in 0..1. Apply assigns `mat.building@1`, flat face normals and the corner
+attribute `Color`. It overwrites the first three UV maps for selected faces and retains other faces.
+Other objects sharing the original mesh stay unchanged. Set the first three layers to
+`(s,1-h)`, `(kind,1-seed)`, `(L,1-H)` in Blender if mapping by hand. The writer flips V for the client.
+Here s and h are local distances from the lower left of the wall, L and H its width and height in metres.
+Remap after resizing. Material Preview shows the tint. Check procedural details on the client.
+
+## Ground textures and offline Repeat
+
+The game clamps `mat.ground@1` UV0 to 0..1. Its alpha carries the water mask. Use zero for dry
+ground and one for water. Extend edge pixels into gutters between atlas islands so reduced mip
+levels sample the right colours. For surfaces that need a tiled texture, start with a single static
+mesh in `VLJ_Scenery` with triangles or quads, a single UV map and one ground material with its
+linked `veloji:photo` image. Set the image to Flat and Repeat, leave its Vector input unconnected
+and bake any mapping into UV0 first.
+
+1. Review the projected geometry in **Veloji → Repeat Ground Offline** or call
+   `v.repeat_ground("Hill")`. Check the vertex and triangle counts before applying.
+2. Confirm in the dialog or call `v.repeat_ground("Hill", apply=True)`. The helper splits triangles
+   on integer UV boundaries. The exported mesh keeps the name. The original is hidden outside
+   the export collection. UVs already inside 0..1 require no change. The default `max_vertices`
+   is 180000. The API accepts a limit from 3 to 262144.
+3. Save and rebuild. Check for seams at reduced mip levels, particularly on oblique surfaces.
+   Offline Repeat costs geometry and cannot reproduce every filtering detail of a wrapping sampler.
+
+## Compare 1K and 2K
+
+Prioritize surfaces by their size on the rider’s screen. Distant cliffs that fill the view can benefit
+more than small nearby props. Start with 1K and compare 2K from the same detailed source. Try 4K
+only if source detail survives at riding distance and the memory budget allows it. Doubling both
+dimensions roughly quadruples texture memory at a fixed compression block size.
+
+Use the same headset, client, route, geometry and warm-up. Change only the texture resolution.
+Remove the headset before running **Benchmark**. Compare repeated runs of the same four sections,
+especially frame p99, GPU p95, dropped frames and peak memory. A solo sample does not predict
+an entire ride or group performance. Leave room below the frame budget.
 
 ## Build from source
 

@@ -41,6 +41,8 @@ def unregister():
 
     import bpy
 
+    from . import ui
+    ui.stop_watching_quest()
     for cmd in _state["cli"]:
         bpy.utils.unregister_cli_command(cmd)
     _state["cli"].clear()

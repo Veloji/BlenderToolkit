@@ -2,9 +2,9 @@ platforms = ["windows-x64"]
 schema_version = "1.0.0"
 
 id = "veloji_maps"
-version = "0.5.0"
+version = "0.6.0"
 name = "Veloji Maps"
-tagline = "Generate and preview a Veloji map in Blender, offline"
+tagline = "Build Veloji maps offline and test on Quest over USB"
 maintainer = "Veloji"
 type = "add-on"
 blender_version_min = "5.3.0"

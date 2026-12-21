@@ -16,11 +16,11 @@ import zipfile
 
 FINGERPRINT = "50cb9419f76c04da467ba4bcbd02d89db37e87d8eba511ef43da2d26e9fabf10"
 KIT = "veloji-route-format-1.6.0.zip"
-ADDON = "veloji_maps-0.5.0-windows-x64.zip"
-SOURCE = "https://github.com/Veloji/BlenderToolkit/releases/download/v0.5.0/"
+ADDON = "veloji_maps-0.6.0-windows-x64.zip"
+SOURCE = "https://github.com/Veloji/BlenderToolkit/releases/download/v0.6.0/"
 SITE = "https://veloji.com/routes"
 KIT_SHA = "2120eefa7b6b43085e91a506c5645e40dcbd4723e4a7a6687a3e61819986ea5c"
-ADDON_SHA = "6f37e428316c37409d220c0668afe148d6160a35d09c5c85f0fe3dcae68ff573"
+ADDON_SHA = "64c7bc2f1f319ef6f3c67314b554dd7b6fd8498616dffa94d0a29cd027dcc18b"
 
 
 def require(ok, message):
@@ -103,7 +103,7 @@ def main():
     if addon is not None:
         archive = folder / ADDON
         archive.write_bytes(addon)
-        print("Verified Veloji Maps 0.5.0 at", archive)
+        print("Verified Veloji Maps 0.6.0 at", archive)
     if args.blender:
         profile = folder/"profile"
         config = profile/"config"

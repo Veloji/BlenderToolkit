@@ -10,7 +10,7 @@ import json
 import os
 import sys
 
-ADDON_VERSION = "0.5.0"
+ADDON_VERSION = "0.6.0"
 CONVENTIONS_VERSION = 2              # VLJ_Map["veloji_schema"] (spec/blender_scene.md)
 MAX_RESULT_BYTES = 8 * 1024
 MAX_LONG_BYTES = 20000               # guide() and help()
@@ -84,7 +84,7 @@ def public(contract, long=False, mutating=False):
                 if mutating and _in_edit_mode():
                     return {"ok": False, "error": "edit_mode", "fix": f"leave Edit Mode on {_in_edit_mode()} first"}
                 res = fn(*args, **kwargs)
-                if mutating and isinstance(res, dict) and res.get("ok", True):
+                if mutating and isinstance(res, dict) and res.get("ok", True) and res.get("applied", True):
                     _undo_step(fn.__name__)
                 if callable(res):                    # job_wait's deferred checker for the Blender MCP
                     return res
@@ -171,10 +171,10 @@ def command_line(argv):
         print(json.dumps({"ok": False, "error": f"bad arguments: {ex}", "fix": "give one JSON object, '{}' for none"}))
         return 1
     res = entry[0](**kwargs)
-    if name == "build_start" and res.get("ok"):
+    if name in ("build_start", "test_on_quest", "benchmark") and res.get("ok"):
         import time
-        while True:                                   # the command line waits for its build (A1-R1)
-            res = build_status(res["job"])
+        while True:                                   # the command line waits for the launched job
+            res = build_status(res["job"]) if name == "build_start" else quest_job()
             if res.get("state") != "running":
                 break
             print(json.dumps({"progress": res.get("progress", {})}))
@@ -696,6 +696,18 @@ def clean_cache(keep_versions=3):
     return cache.clean(blend.with_suffix(".veloji") / "cache", keep_versions)
 
 
+@public("measure selected vertical wall quads in Object Mode. Use apply=True for mat.building@1, three UV maps and RGBA", mutating=True)
+def prepare_facades(object_name, *, kind="house", seed=.5, colour=(.62, .48, .33, 1.), apply=False):
+    from .facade import prepare_facades as prepare
+    return prepare(object_name, kind=kind, seed=seed, colour=colour, apply=apply)
+
+
+@public("estimate ground repeat mesh costs. Use apply=True to split UV0 at tile borders and keep the original outside export", mutating=True)
+def repeat_ground(object_name, *, apply=False, max_vertices=180000):
+    from .repeat import repeat_ground as prepare
+    return prepare(object_name, apply=apply, max_vertices=max_vertices)
+
+
 @public("choose a catalogue material and set its preview. For Alpha Cutout use mat.foliage@1, {}, UV0 and an sRGB RGBA veloji:photo", mutating=True)
 def set_material(material, key, params):
     from . import scene_visual
@@ -734,6 +746,8 @@ def build_start():
     import bpy
     from . import jobs
 
+    if jobs.running("quest"):
+        return {"ok": False, "error": "quest_busy", "fix": "Wait for quest_job() to finish before rebuilding."}
     if not bpy.data.is_saved:
         return {"ok": False, "error": "file_not_saved", "fix": "save the file first"}
     from . import scene
@@ -971,3 +985,39 @@ def build_project(path):
 def record_upload(pack_folder, map_id, revision, manifest_sha256):
     from . import creator
     return creator.record(pack_folder, map_id, revision, manifest_sha256)
+
+
+@public("open a verified local release in a new read-only Quest project. Use a fresh scene and a new absolute .blend filename")
+def open_quest_build(pack_folder, project_path):
+    from . import quest_archive
+    return quest_archive.open_build(pack_folder, project_path)
+
+
+@public("explicit USB check for one Quest, synchronous. See guide('quest-setup') before testing")
+def quest_status():
+    from . import quest_jobs
+    return quest_jobs.probe()
+
+
+def _quest_start(mode):
+    from . import quest_jobs, ui
+    result = quest_jobs.start(mode)
+    if result.get("ok"):
+        ui.watch_quest()
+    return result
+
+
+@public("test the saved project's current build on Quest over USB. Poll quest_job()")
+def test_on_quest():
+    return _quest_start("preview")
+
+
+@public("remove the headset first. Automated movement on Quest using this project's current build. Poll quest_job()")
+def benchmark():
+    return _quest_start("benchmark")
+
+
+@public("progress or result of the latest Quest job in this Blender session, including benchmark metrics")
+def quest_job():
+    from . import quest_jobs
+    return quest_jobs.current()

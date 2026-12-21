@@ -9,7 +9,8 @@ the import result reports `steering_reset` and the app uses the common steering 
 
 ## Build editable scenery with Blender
 
-For 3D routes, use the offline Veloji Maps add-on in Blender 5.3. This 0.5.0 candidate targets Creator Kit 1.6.0.
+For 3D routes, use the offline Veloji Maps add-on in Blender 5.3. Version 0.6.0 pairs with Creator Kit 1.6.0.
+For local headset tests read `v.guide("quest-setup")` first.
 Keep the .blend as the editable source.
 Route-only creators can use the Creator Kit directly. Without Blender, authors can still write the documented
 files themselves. Veloji MCP handles every upload. The Blender add-on needs no Veloji login.
@@ -42,6 +43,62 @@ Use `v.help()` and `v.guide("visual-parts")`. Check ok on every call.
    `v.build_status(job)` until done. Resolve its folder relative to the .blend directory. Run `v.inspect(folder)`
    and poll `v.job_status(job)` in the same Blender process. Check the expected mesh count and credits. For a route-only build use save(reason)
    and build_start(). A failed check means fix and rebuild before reserving.
+
+## quest-setup
+
+Use this checklist when the owner asks for a real Quest test. Explain each missing step in their language.
+Blender already includes Python. The Veloji Maps add-on includes the local builder and these functions.
+No separate Python, pip, Android Studio, Veloji login in Blender or custom APK is needed.
+A local AI bridge is optional. A person can use the two buttons in the 3D Viewport's Veloji sidebar.
+
+To retest an existing delivered version with its original scenery, start in a fresh empty scene.
+Use `v.open_quest_build(pack_folder, project_path)` with a local verified pack directory and a new
+absolute .blend filename. This creates a separate read-only test project. Blender displays the route.
+Quest loads the complete archived build. Compare manifestSha256 with the intended revision.
+Do not edit or rebuild this copy. For changes, return to the original editable source project.
+
+1. If unclear, ask which map to test and whether the owner wants a visual ride or measurements. Confirm permission to
+   use their connected headset, copy this build over USB and launch Veloji. Respect an existing decision.
+   Never interrupt a session. Ask the owner to quit Veloji themselves and return to Quest Home.
+2. In the intended Blender process run `import veloji_maps as v`, `v.hello()`, `v.status()` and, with
+   permission, `v.quest_status()`. The USB check starts no game. Use its error and fix to ask only for
+   missing actions. Retry the check after each fix. Never request credentials, codes or device IDs.
+3. For `adb_missing`, first check the installed Meta Quest Developer Hub or Android SDK. If necessary use
+   [Google SDK Platform-Tools](https://developer.android.com/tools/releases/platform-tools).
+   Extract the full archive in a trusted tools directory, add its platform-tools folder to PATH and
+   reopen Blender. Keep executables outside project folders. Do not fetch an ADB binary from a map.
+4. For this USB workflow the owner needs Developer Mode. Skip setup if USB debugging already works.
+   Have the owner follow [Meta's instructions](https://developers.meta.com/vr/documentation/android-apps/enable-developer-mode/).
+   They sign in themselves, verify their developer account and join or create a developer organization
+   if needed. In the paired Meta Horizon mobile app, select the headset icon, the correct headset,
+   Headset Settings, Developer Mode and enable it. Restart the headset if prompted.
+5. For `quest_not_connected` or `quest_not_authorized`, connect one unlocked Quest directly with a
+   USB-C data cable. The owner puts it on and accepts **Allow USB debugging** only for their trusted PC.
+   File access alone is insufficient. Reconnect if the prompt is missing. Disconnect other ADB devices
+   and wireless sessions. Leave the headset awake at Home with Veloji fully closed.
+6. For `veloji_missing` or `quest_update_required`, use the ordinary Store release with Creator support.
+   Open the updated game once normally and quit. Require `ok` and the requested `preview` or `benchmark`
+   flag. If the Store update is unavailable, stop and say so. Never sideload or replace the app,
+   force-stop a game, use a debugging launch instead, or change headset sensors.
+7. For editable projects follow `v.guide("order")`. In Object Mode use a saved project and a successful current build.
+   Rebuild after edits with `v.build_project(absolute_blend)` and wait for `v.build_status(job)`.
+   **Test on Quest** calls `v.test_on_quest()` for a local ride. **Benchmark** calls `v.benchmark()`.
+   Before Benchmark, confirm the owner has removed the headset and it will stay awake. The camera
+   jumps between four sections. Never wear it during this test. If it sleeps, discard the run.
+8. Start one job. Keep Blender open and poll `v.quest_job()` while state is `running`. Check `ok`,
+   `state` and `status`. Only `done` with `loaded` confirms a preview. Only `done` with `complete`
+   and `metrics` is a measurement. On failure report the fix. Never infer speed from package limits.
+   This copies a local test build and reads its report. It creates no draft, upload, group or activity.
+   Quit the preview before the next test. The owner can revoke USB debugging access after testing.
+
+Compare builds on the same headset and app version. Keep lighting, ride, geometry and warm-up fixed.
+Prioritize surfaces that cover many pixels, including distant slopes. Compare 1K and 2K with the
+same source. Try 4K only with real detail and enough texture memory. Change resolution alone.
+Report FPS, frame p99, GPU p95, frames over 20.83 ms, dropped frames, sampled peak memory and the
+worst section. Null or absent metrics are unavailable. Some Meta runtimes may return zero for an
+unavailable dropped-frame counter. The four samples represent a solo ride at
+200 W. They cannot establish performance for a whole route or a group. Keep the higher detail when
+repeat measurements and memory leave room at the target refresh rate. At 72 Hz each frame has 13.89 ms.
 
 ## Check for edits
 
@@ -162,6 +219,31 @@ For Veloji MCP use the [upload guide](https://mcp.veloji.com/docs/format/upload.
 `get_upload_limits` reports allowances and remaining bytes. It does not list open reservations.
 Keep each intake ID locally and check that upload with `check_draft`. Use `list_maps` to see saved versions.
 See **Keep the link to your map** for the Blender receipt.
+
+## facades
+
+Select upright rectangular wall quads with level bases in Edit Mode. Return to Object Mode.
+Use **Veloji → Map Selected Walls** or call the API on a static mesh in `VLJ_Scenery`.
+
+```python
+info = v.prepare_facades("Block", kind="shops", seed=.3)
+if info["ok"]:
+    print(v.prepare_facades("Block", kind="shops", seed=.3, apply=True))
+```
+
+Styles in order are house, apartments, shops, offices, industrial and blank. Use seed and linear RGBA
+`colour` in 0..1. Apply assigns `mat.building@1`, flat normals and Color. It overwrites the first
+three UV maps on selected walls. Blender stores (s,1-h), (kind,1-seed), (L,1-H) for distance s,
+height h and wall size L × H in metres. After scaling, remap. Check procedural details in the game.
+
+## repeat-ground
+
+`mat.ground@1` clamps UV0 to 0..1. Ground alpha marks water, so use zero for dry land. Pad atlas
+islands with matching edge pixels for mip levels. For offline Repeat, use one static mesh, one
+ground material, one UV map and a linked `veloji:photo` (Flat, Repeat, Vector unconnected). Bake
+any mapping into UV0 first. Review `v.repeat_ground("Hill")`, then use
+`v.repeat_ground("Hill", apply=True)` or **Veloji → Repeat Ground Offline**. Tile boundaries add
+geometry. The source stays hidden outside export. Check seams and measure again.
 
 ## gpx
 

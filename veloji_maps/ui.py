@@ -1,10 +1,168 @@
 """The add-on's panel. It only calls the API's functions (A1-R1)."""
+import textwrap
+
+
+def _refresh_quest():
+    import bpy
+    from . import api
+    running = api.quest_job().get("state") == "running"
+    for window in bpy.context.window_manager.windows:
+        for area in window.screen.areas:
+            if area.type == "VIEW_3D":
+                area.tag_redraw()
+    return 0.5 if running else None
+
+
+def watch_quest():
+    import bpy
+    if not bpy.app.background and not bpy.app.timers.is_registered(_refresh_quest):
+        bpy.app.timers.register(_refresh_quest, first_interval=0.25)
+
+
+def stop_watching_quest():
+    import bpy
+    if bpy.app.timers.is_registered(_refresh_quest):
+        bpy.app.timers.unregister(_refresh_quest)
+
+
+def _feedback(col, result, width):
+    def message(text):
+        for line in textwrap.wrap(text, width):
+            col.label(text=line)
+
+    mode = "Benchmark" if result.get("mode") == "benchmark" else "Quest test"
+    if not result.get("ok"):
+        col.label(text=result.get("error", "Quest test failed"), icon="ERROR")
+        message(result.get("fix") or "See the Quest setup guide.")
+    elif result.get("state") == "running":
+        col.label(text=f"{mode} • {result.get('elapsedS', 0):.0f} s", icon="TIME")
+        message(result.get("progress", {}).get("phase") or "Starting…")
+    elif result.get("state") == "done":
+        col.label(text="Benchmark complete" if result.get("metrics") else "Map loaded on Quest", icon="CHECKMARK")
+        m = result.get("metrics")
+        if m:
+            col.label(text=f"{m['fps']:.1f} fps • {m['frames']} frames • {m['seconds']:.1f} s")
+            col.label(text=f"Frame p99    {m['frameP99Ms']:.2f} ms")
+            gpu = f"{m['gpuP95Ms']:.2f} ms" if m.get("gpuP95Ms") is not None else "unavailable"
+            col.label(text=f"GPU p95    {gpu}")
+            col.label(text=f"Frames over 20.83 ms    {m['longFrames']}")
+            dropped = m.get("droppedFrames")
+            col.label(text=f"Dropped frames    {dropped if dropped is not None else 'unavailable'}")
+            if m.get("peakMemoryMiB") is not None:
+                col.label(text=f"Peak memory    {m['peakMemoryMiB']:.0f} MiB")
+            for stretch in m.get("stretches", []):
+                col.label(text=f"{stretch['fromM']/1000:.2f}–{stretch['toM']/1000:.2f} km   {stretch['fps']:.1f} fps")
+
+
+def _launch(operator, action):
+    result = action()
+    if not result["ok"]:
+        operator.report({"ERROR"}, result["fix"])
+        return {"CANCELLED"}
+    operator.report({"INFO"}, "Checking the saved project for Quest")
+    return {"FINISHED"}
 
 
 def classes():
     import bpy
 
     from . import api
+
+    class VELOJI_OT_test_on_quest(bpy.types.Operator):
+        """Send the saved project's current build to Quest over USB"""
+        bl_idname = "veloji.test_on_quest"
+        bl_label = "Test on Quest"
+
+        def execute(self, context):
+            return _launch(self, api.test_on_quest)
+
+    class VELOJI_OT_benchmark(bpy.types.Operator):
+        """Remove the headset before starting this automated ride with viewpoint changes"""
+        bl_idname = "veloji.benchmark"
+        bl_label = "Benchmark"
+
+        def invoke(self, context, event):
+            return context.window_manager.invoke_confirm(
+                self, event, title="Remove the headset before testing",
+                message="The benchmark moves the viewpoint automatically.", confirm_text="Start Benchmark")
+
+        def execute(self, context):
+            return _launch(self, api.benchmark)
+
+    from .facade import KINDS, DEFAULT_COLOUR
+
+    class _SceneryTool:
+        @classmethod
+        def poll(cls, context):
+            ob = context.active_object
+            return (ob is not None and ob.type == "MESH" and ob.mode == "OBJECT"
+                    and context.scene.get("veloji_quest_archive") is None)
+
+        def invoke(self, context, event):
+            self.target = context.active_object.name
+            result = self.prepare(False)
+            if not result["ok"]:
+                self.report({"ERROR"}, result["fix"])
+                return {"CANCELLED"}
+            self.summary = self.describe(result)
+            return context.window_manager.invoke_props_dialog(self, width=370)
+
+        def execute(self, context):
+            if context.active_object.name != self.target:
+                self.report({"ERROR"}, "Select the original mesh and reopen the tool.")
+                return {"CANCELLED"}
+            result = self.prepare(True)
+            if not result["ok"]:
+                self.report({"ERROR"}, result["fix"])
+                return {"CANCELLED"}
+            self.report({"INFO"}, self.describe(result))
+            return {"FINISHED"}
+
+    class VELOJI_OT_prepare_facades(_SceneryTool, bpy.types.Operator):
+        """Select vertical wall quads in Edit Mode, then return to Object Mode to assign the building shader"""
+        bl_idname = "veloji.prepare_facades"
+        bl_label = "Map Selected Walls"
+
+        target: bpy.props.StringProperty(options={"HIDDEN"})
+        summary: bpy.props.StringProperty(options={"HIDDEN"})
+        kind: bpy.props.EnumProperty(name="Style", items=[(k, k.title(), "") for k in KINDS])
+        seed: bpy.props.FloatProperty(name="Variation", default=.5, min=0., max=1.)
+        colour: bpy.props.FloatVectorProperty(name="Wall colour", subtype="COLOR", size=4,
+                                               default=DEFAULT_COLOUR, min=0., max=1.)
+
+        def prepare(self, apply):
+            return api.prepare_facades(self.target, kind=self.kind, seed=self.seed,
+                                       colour=list(self.colour), apply=apply)
+
+        def describe(self, result):
+            return f"{result['walls']} walls • {result['areaM2']:.2f} m²"
+
+        def draw(self, context):
+            self.layout.label(text=self.summary)
+            for name in ("kind", "seed", "colour"):
+                self.layout.prop(self, name)
+            self.layout.label(text="Replaces selected faces’ UV0–2, Color and material.")
+            self.layout.label(text="Procedural windows appear in the game.")
+
+    class VELOJI_OT_repeat_ground(_SceneryTool, bpy.types.Operator):
+        """Cut repeating UVs into tiles for the clamped ground sampler. Keep the source outside export"""
+        bl_idname = "veloji.repeat_ground"
+        bl_label = "Repeat Ground Offline"
+
+        target: bpy.props.StringProperty(options={"HIDDEN"})
+        summary: bpy.props.StringProperty(options={"HIDDEN"})
+
+        def prepare(self, apply):
+            return api.repeat_ground(self.target, apply=apply)
+
+        def describe(self, result):
+            return (f"{result['tileCount']} tiles • {result['outputVertices']} vertices • "
+                    f"{result['outputTriangles']} triangles")
+
+        def draw(self, context):
+            self.layout.label(text=self.summary)
+            self.layout.label(text="The source stays hidden outside the export.")
+            self.layout.label(text="Inspect tile seams and retest your frame time.")
 
     class VELOJI_PT_maps(bpy.types.Panel):
         bl_label = "Veloji Maps"
@@ -21,6 +179,30 @@ def classes():
                 return
             col.label(text=f"Add-on {st['addon']}, Blender {st['blender']}")
             col.label(text="A map is open" if st.get("hasMap") else "No map in this file")
+            tools = self.layout.box()
+            tools.label(text="Scenery  •  Object Mode")
+            actions = tools.column(align=True)
+            actions.operator_context = "INVOKE_DEFAULT"
+            actions.operator("veloji.prepare_facades")
+            actions.operator("veloji.repeat_ground")
+            tools.label(text="Select wall faces in Edit Mode first.", icon="INFO")
+            result = api.quest_job()
+            box = self.layout.box()
+            box.label(text="Quest  •  USB")
+            if context.scene.get("veloji_quest_archive") is not None:
+                box.label(text="Saved release • read only", icon="LOCKED")
+                box.label(text="Quest loads its original scenery.")
+            buttons = box.column(align=True)
+            buttons.enabled = bool(st.get("hasMap")) and result.get("state") != "running"
+            buttons.operator_context = "INVOKE_DEFAULT"
+            buttons.operator("veloji.test_on_quest", text="Test on Quest", icon="PLAY")
+            buttons.operator("veloji.benchmark", text="Benchmark", icon="TIME")
+            note = box.column(align=True)
+            note.label(text="Benchmark moves automatically.", icon="INFO")
+            note.label(text="Remove the headset first.")
+            if st.get("unsaved") and st.get("hasMap"):
+                note.label(text="Save and build before testing.")
+            _feedback(box.column(align=True), result, max(22, int(context.region.width / 8) - 5))
 
     from velojimaps.visual.gzipstrict import load_catalogue
     from . import scene_visual
@@ -98,6 +280,8 @@ def classes():
             mat = context.material
             key = mat.get("veloji_material")
             self.layout.operator("veloji.set_material", text="Alpha Cutout" if key == foliage else key or "Choose material")
+            if key == "mat.building@1":
+                self.layout.label(text="Use Map Selected Walls for facade UVs.", icon="INFO")
             if key == foliage:
                 cutout_help(self.layout)
                 mesh = getattr(context.object, "data", None)
@@ -125,4 +309,5 @@ def classes():
                                 if problem:
                                     col.label(text=problem[1], icon="ERROR")
 
-    return [VELOJI_PT_maps, VELOJI_OT_set_material, VELOJI_PT_material]
+    return [VELOJI_OT_test_on_quest, VELOJI_OT_benchmark, VELOJI_OT_prepare_facades,
+            VELOJI_OT_repeat_ground, VELOJI_PT_maps, VELOJI_OT_set_material, VELOJI_PT_material]
