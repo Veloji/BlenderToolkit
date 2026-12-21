@@ -10,7 +10,7 @@ import json
 import os
 import sys
 
-ADDON_VERSION = "0.4.0"
+ADDON_VERSION = "0.5.0"
 CONVENTIONS_VERSION = 2              # VLJ_Map["veloji_schema"] (spec/blender_scene.md)
 MAX_RESULT_BYTES = 8 * 1024
 MAX_LONG_BYTES = 20000               # guide() and help()
@@ -696,7 +696,7 @@ def clean_cache(keep_versions=3):
     return cache.clean(blend.with_suffix(".veloji") / "cache", keep_versions)
 
 
-@public("write the catalogue key and parameters of a named Blender material and set its viewport preview", mutating=True)
+@public("choose a catalogue material and set its preview. For Alpha Cutout use mat.foliage@1, {}, UV0 and an sRGB RGBA veloji:photo", mutating=True)
 def set_material(material, key, params):
     from . import scene_visual
     return scene_visual.set_material(material, key, params)

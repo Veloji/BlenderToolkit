@@ -23,13 +23,24 @@ def classes():
             col.label(text="A map is open" if st.get("hasMap") else "No map in this file")
 
     from velojimaps.visual.gzipstrict import load_catalogue
+    from . import scene_visual
     catalogue = load_catalogue()
-    choices = [(key, key, "") for key in catalogue]
+    foliage = scene_visual.FOLIAGE
+    hint = "Two-sided leaves, fences or signs. RGBA alpha below 0.30 is hidden. Requires a compatible 0.41+ client"
+    choices = [(key, "Alpha Cutout" if key == foliage else key, hint if key == foliage else "")
+               for key in catalogue]
+
+    def cutout_help(layout):
+        col = layout.column(align=True)
+        cap = catalogue[foliage]["textures"]["photo"]["maxSize"]
+        col.label(text="Both sides • Alpha ≥ 0.30")
+        col.label(text=f"UV0 • sRGB RGBA • Up to {cap} × {cap}")
+        col.label(text="0.41+ • Older clients show solid faces", icon="INFO")
 
     class VELOJI_OT_set_material(bpy.types.Operator):
         bl_idname = "veloji.set_material"
         bl_label = "Set Veloji Material"
-        bl_options = {"REGISTER"}
+        bl_options = {"REGISTER", "UNDO"}
 
         key: bpy.props.EnumProperty(name="Material", items=choices)
 
@@ -45,6 +56,10 @@ def classes():
 
         def draw(self, context):
             self.layout.prop(self, "key")
+            if self.key == foliage:
+                cutout_help(self.layout)
+                if scene_visual.existing_mask(context.material):
+                    self.layout.label(text="Existing colour and alpha image detected", icon="IMAGE_DATA")
             for name in catalogue[self.key]["params"]:
                 self.layout.prop(self, name)
 
@@ -82,12 +97,32 @@ def classes():
         def draw(self, context):
             mat = context.material
             key = mat.get("veloji_material")
-            self.layout.operator("veloji.set_material", text=key or "Choose material")
+            self.layout.operator("veloji.set_material", text="Alpha Cutout" if key == foliage else key or "Choose material")
+            if key == foliage:
+                cutout_help(self.layout)
+                mesh = getattr(context.object, "data", None)
+                if hasattr(mesh, "uv_layers"):
+                    if not mesh.uv_layers:
+                        self.layout.label(text="Add a UV map for the cutout", icon="ERROR")
+                    elif not mesh.uv_layers[0].active_render:
+                        self.layout.label(text="Use UV0 for rendering to match export", icon="INFO")
+            elif not key and foliage in catalogue and scene_visual.existing_mask(mat):
+                self.layout.operator("veloji.set_material", text="Use Alpha Cutout", icon="IMAGE_ALPHA").key = foliage
             if mat.node_tree:
                 for node in mat.node_tree.nodes:
                     if node.type == "TEX_IMAGE" and node.label.startswith("veloji:"):
                         col = self.layout.column()
                         col.label(text=node.label[7:].title())
                         col.template_ID(node, "image", open="image.open")
+                        if key == foliage and node.label == "veloji:photo":
+                            if not node.image:
+                                col.label(text="Choose a linked RGBA image", icon="INFO")
+                            elif node.image.packed_file:
+                                col.label(text="Unpack this image before export", icon="ERROR")
+                            else:
+                                cap = catalogue[foliage]["textures"]["photo"]["maxSize"]
+                                problem = scene_visual.foliage_problem(node.image, cap)
+                                if problem:
+                                    col.label(text=problem[1], icon="ERROR")
 
     return [VELOJI_PT_maps, VELOJI_OT_set_material, VELOJI_PT_material]

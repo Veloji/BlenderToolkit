@@ -2,9 +2,15 @@
 
 Create an editable cycling route with 3D scenery in Blender. Add landmarks, adjust the course and timed segments, then build a map that Veloji can check and load. The project stays on your computer.
 
-**[Download Veloji Maps 0.4.0 for Windows x64](https://github.com/Veloji/BlenderToolkit/releases/tag/v0.4.0)** · [Guide for AI assistants](veloji_maps/guide.md) · [Connect to Veloji MCP](https://mcp.veloji.com/docs)
+**[Download Veloji Maps 0.5.0 for Windows x64](https://github.com/Veloji/BlenderToolkit/releases/tag/v0.5.0)** · [Guide for AI assistants](veloji_maps/guide.md) · [Connect to Veloji MCP](https://mcp.veloji.com/docs)
 
 This release targets Blender 5.3 on Windows x64 with SSE4.1. The add-on works offline. A local AI assistant can use it through a Blender bridge or a background Blender process. Use [the Creator Kit](https://mcp.veloji.com/docs/format) directly if you prefer to create a route without Blender.
+
+## Alpha Cutout for foliage
+
+In **Material Properties → Veloji Material**, choose **Alpha Cutout** for leaves, needles and other thin shapes. Give the mesh a first UV map (UV0) and link one sRGB RGBA image at **Photo**. Use a straight-alpha PNG up to 2048 × 2048 pixels. Material Preview shows both sides and hides pixels below 0.30 alpha. Check the Photo field when converting an existing material. Save the linked images with your project.
+
+**Check client compatibility before sharing a map.** Alpha Cutout requires a Veloji client with support for `mat.foliage@1` (target 0.41+). Earlier clients can render the whole polygon as a solid face. Installing the add-on does not update the game.
 
 ## Install
 
@@ -12,11 +18,11 @@ Use Python 3.11 or newer. Python 3.13 is the tested Windows version. Open [Veloj
 
 Use Python 3.13 and OpenSSL or Git for Windows. Choose one of the following options in a fresh directory. The installer refuses to overwrite a previous installation.
 
-- `python -I -B setup_veloji.py VelojiTools` downloads, verifies and unpacks Creator Kit 1.5.0.
-- Add `--scenery` to also download and verify Veloji Maps 0.4.0. In Blender 5.3 choose **Edit → Preferences → Get Extensions → menu → Install from Disk** and select the verified extension ZIP intact.
+- `python -I -B setup_veloji.py VelojiTools` downloads, verifies and unpacks Creator Kit 1.6.0.
+- Add `--scenery` to also download and verify Veloji Maps 0.5.0. In Blender 5.3 choose **Edit → Preferences → Get Extensions → menu → Install from Disk** and select the verified extension ZIP intact.
 - For a fresh test instead, use `python -I -B setup_veloji.py VelojiTest --blender "C:/Program Files/Blender Foundation/Blender 5.3/blender.exe"`. This installs the extension in a new local profile. Keep the two printed environment variables active for each Blender invocation. Leave out `--factory-startup` so Blender loads the extension.
 
-GitHub's source archives omit the texture encoder. Use the signed Windows x64 ZIP to install the extension. SHA-256 `2183bf64321dc84317b83bc58b3571c7e32e3abf1295f57da00131db138a9688`.
+GitHub's source archives omit the texture encoder. Use the signed Windows x64 ZIP to install the extension. SHA-256 `6f37e428316c37409d220c0668afe148d6160a35d09c5c85f0fe3dcae68ff573`.
 
 ## Make an editable route
 

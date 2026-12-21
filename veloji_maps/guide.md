@@ -9,7 +9,8 @@ the import result reports `steering_reset` and the app uses the common steering 
 
 ## Build editable scenery with Blender
 
-For 3D routes, prefer the offline Veloji Maps 0.4.0 add-on in Blender 5.3. Keep the .blend as the editable source.
+For 3D routes, use the offline Veloji Maps add-on in Blender 5.3. This 0.5.0 candidate targets Creator Kit 1.6.0.
+Keep the .blend as the editable source.
 Route-only creators can use the Creator Kit directly. Without Blender, authors can still write the documented
 files themselves. Veloji MCP handles every upload. The Blender add-on needs no Veloji login.
 
@@ -132,6 +133,20 @@ else:
 ```
 
 Check the face material indices and UVs. Keep the image on disk when moving the project.
+
+### Alpha Cutout
+
+For leaves or a fence use **Veloji Material → Alpha Cutout** or
+`v.set_material(mat.name, "mat.foliage@1", {})`. Follow the ground example above with the cutout key and
+a linked sRGB RGBA PNG up to 2048 × 2048 pixels. Use straight alpha. If the same image already drives
+Principled Base Color and Alpha, selecting the material can reuse it. Check the `veloji:photo` image.
+Make the first UV map (UV0) active for rendering. The preview and game draw both sides. Alpha below
+0.30 is hidden and the rest is opaque. The cutoff is fixed. Check `validate()` for fully hidden or
+opaque masks, keep cards close to the visible outline and limit overlap.
+
+This feature requires a compatible Veloji client targeting 0.41+. Confirm support before sharing.
+Older clients can show the entire polygon as a solid `mat.plain@1` face. Keep the .blend and linked
+images. Shader-only changes to opacity and UV mapping do not change the export.
 
 Put splat blocks in `VLJ_Splats` with `veloji_type` set to `splat_block`. Each of `veloji_fine`, `veloji_coarse`
 and `veloji_far` records the relative PLY file, its SHA-256 and its splat count. For a sky, label the world's

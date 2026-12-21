@@ -12,6 +12,52 @@ from velojimaps_visual import source
 from . import scene
 from .scene import has_visual, linked_path
 
+FOLIAGE = "mat.foliage@1"
+CUTOFF = 0.30
+
+
+def existing_mask(mat):
+    """Recognize a single RGBA texture driving the active Principled colour and opacity.
+
+    Never infer a material from a file name or an RGBA image alone. Ground
+    uses its alpha channel for water. Only an explicit selection changes it.
+    """
+    if not mat or not mat.node_tree:
+        return None
+    nodes = mat.node_tree.nodes
+    output = next((n for n in nodes if n.type == "OUTPUT_MATERIAL" and n.is_active_output), None)
+    if not output or not output.inputs["Surface"].is_linked:
+        return None
+    shader = output.inputs["Surface"].links[0].from_node
+    if shader.type != "BSDF_PRINCIPLED":
+        return None
+    colour, alpha = shader.inputs["Base Color"], shader.inputs["Alpha"]
+    if not colour.is_linked or not alpha.is_linked:
+        return None
+    tex = colour.links[0].from_node
+    if tex.type != "TEX_IMAGE" or not tex.image or colour.links[0].from_socket != tex.outputs["Color"]:
+        return None
+    mask = alpha.links[0].from_node
+    if mask.type == "MATH" and mask.operation == "GREATER_THAN" and not mask.inputs[1].is_linked:
+        alpha = mask.inputs[0]
+    return tex.image if alpha.is_linked and alpha.links[0].from_socket == tex.outputs["Alpha"] else None
+
+
+def foliage_problem(image, cap):
+    """Check Blender's original channel depth before RGB expands to opaque RGBA."""
+    if image.source != "FILE" or not image.filepath:
+        return "texture_colour", "link an sRGB RGBA image file with an alpha mask"
+    if image.colorspace_settings.name != "sRGB" or image.alpha_mode not in ("STRAIGHT", "CHANNEL_PACKED"):
+        return "texture_colour", "choose sRGB and Straight or Channel Packed alpha for the cutout"
+    width, height = image.size
+    if not width or not height:
+        return "texture_colour", "relink a readable sRGB RGBA image with an alpha mask"
+    if max(width, height) > cap:
+        return "texture_too_large", f"resize the cutout image to at most {cap} pixels on each side"
+    if image.depth not in (32, 64, 128):
+        return "texture_colour", "use an RGBA file with a separate alpha channel, such as a transparent PNG"
+    return None
+
 
 def _objects(collection):
     col = bpy.data.collections.get(collection)
@@ -106,7 +152,7 @@ def texture_pixels(value):
         yield name, image_pixels(bpy.data.images[name])
 
 
-def _cached_image_files(value, name, uses, tools, cache, prepared):
+def _cached_image_files(value, name, uses, tools, cache, prepared, cutouts):
     import hashlib
     import json
     from velojimaps_visual import cache as cache_tools, index, texture
@@ -128,7 +174,8 @@ def _cached_image_files(value, name, uses, tools, cache, prepared):
         encoder_sha = json.load(pin)["binaries"][texture.platform_word()]["sha256"]
     pixels = None
     for colour, cap, sky in uses:
-        settings = {"colour": colour, "block": 6, "preset": "medium", "mips": not sky,
+        block = 4 if (name, colour, cap, sky) in cutouts else 6
+        settings = {"colour": colour, "block": block, "preset": "medium", "mips": not sky,
                     "encoder": encoder_sha, "maxSize": cap or 0}
         recipe = cache_tools.key("texture", "ktx2astc@1", settings, [pixel_sha]) if pixel_sha else None
         item = cache.lookup(recipe) if recipe else None
@@ -146,7 +193,7 @@ def _cached_image_files(value, name, uses, tools, cache, prepared):
             recipe = cache_tools.key("texture", "ktx2astc@1", settings, [pixel_sha])
             item = cache.lookup(recipe)
         if item is None:
-            raw = texture.authored_file(pixels, colour, sky=sky, max_size=cap, tools=tools)
+            raw = texture.authored_file(pixels, colour, sky=sky, block=block, max_size=cap, tools=tools)
             item = cache.put(recipe, index.visual_file("ktx2astc@1", raw))
         if prepared:
             from velojimaps_visual.build import WrittenFile
@@ -163,21 +210,31 @@ def encoded_textures(value, tools=None, *, cache=None, prepared=False):
 
     catalogue = load_catalogue()
     uses = {}
+    cutouts = set()
     for mat in value.materials.values():
         entry = source.material_fields(mat, catalogue, mat["key"])
         for slot, image_name in mat["textures"].items():
             rule = entry["textures"][slot]
             uses.setdefault(image_name, set()).add((rule["colour"], rule["maxSize"], False))
+            if entry["key"] == FOLIAGE:
+                # Finer ASTC blocks for thin silhouettes. A shared ground
+                # image keeps its own encoder settings and cache entry.
+                problem = foliage_problem(bpy.data.images[image_name], rule["maxSize"])
+                if problem:
+                    raise source.VisualError(*problem)
+                cutouts.add((image_name, rule["colour"], rule["maxSize"], False))
     if value.sky:
         uses.setdefault(value.sky["image"], set()).add(("srgb", None, True))
     for name in sorted(uses):
         ordered = sorted(uses[name], key=lambda item: (item[0], item[2], item[1] or 0))
         if cache is not None:
-            yield from _cached_image_files(value, name, ordered, tools, cache, prepared)
+            yield from _cached_image_files(value, name, ordered, tools, cache, prepared, cutouts)
             continue
         pixels = image_pixels(bpy.data.images[name])
         for colour, cap, sky in ordered:
-            yield (name, colour, cap, sky), texture.authored_file(pixels, colour, sky=sky, max_size=cap, tools=tools)
+            use = name, colour, cap, sky
+            yield use, texture.authored_file(pixels, colour, sky=sky, block=4 if use in cutouts else 6,
+                                             max_size=cap, tools=tools)
         del pixels
 
 
@@ -207,6 +264,22 @@ def _preview_group(entry):
     group.interface.new_socket(name="Surface", in_out="OUTPUT", socket_type="NodeSocketShader")
     group.links.new(inputs.outputs["Colour"], bsdf.inputs["Base Color"])
     group.links.new(inputs.outputs["Roughness"], bsdf.inputs["Roughness"])
+    if entry["key"] == FOLIAGE:
+        # Match the app's fixed test exactly. Equality passes, and there is no translucent range.
+        mask = group.interface.new_socket(name="Alpha", in_out="INPUT", socket_type="NodeSocketFloat")
+        mask.default_value = 1
+        discard = group.nodes.new("ShaderNodeMath")
+        discard.operation = "LESS_THAN"
+        discard.inputs[1].default_value = CUTOFF
+        discard.label = "Discard below 0.30"
+        coverage = group.nodes.new("ShaderNodeMath")
+        coverage.operation = "SUBTRACT"
+        coverage.inputs[0].default_value = 1
+        group.links.new(inputs.outputs["Alpha"], discard.inputs[0])
+        group.links.new(discard.outputs[0], coverage.inputs[1])
+        group.links.new(coverage.outputs[0], bsdf.inputs["Alpha"])
+        inputs.location, discard.location, coverage.location = (-660, 0), (-460, -200), (-260, -200)
+        output.location = (320, 0)
     group.links.new(bsdf.outputs["BSDF"], output.inputs["Surface"])
     return group
 
@@ -224,15 +297,21 @@ def set_material(name, key, params):
         return {"ok": False, "error": exc.code, "fix": exc.detail}
     mat.use_nodes = True
     tree = mat.node_tree
+    detected = existing_mask(mat) if key == FOLIAGE else None
     preview = next((node for node in tree.nodes if node.type == "GROUP" and node.name == "Veloji Preview"), None)
     if preview is None:
         preview = tree.nodes.new("ShaderNodeGroup")
         preview.name = "Veloji Preview"
+        preview.location = (-60, 370)
     for socket in preview.inputs:
         for link in list(socket.links):
             if link.from_node.type == "TEX_IMAGE" and link.from_node.label.startswith("veloji:"):
                 tree.links.remove(link)
     preview.node_tree = _preview_group(entry)
+    if key == FOLIAGE:
+        mat.use_backface_culling = False
+        mat.use_transparency_overlap = True
+        mat.surface_render_method = "DITHERED"
     params = {} if params is None else params
     if "Colour" in preview.inputs:
         preview.inputs["Colour"].default_value = [v / 1e6 for v in params.get("colour", [800000] * 3 + [1000000])]
@@ -248,11 +327,17 @@ def set_material(name, key, params):
         if node is None:
             node = tree.nodes.new("ShaderNodeTexImage")
             node.label = label
+            node.location = (preview.location.x - 350, preview.location.y)
         destination = preview.inputs.get(slot.title())
         if destination is None and slot == "photo":
             destination = preview.inputs.get("Colour")
         if destination is not None:
             tree.links.new(node.outputs["Color"], destination)
+        if key == FOLIAGE and preview.inputs.get("Alpha"):
+            if not node.image and detected:
+                node.image = detected
+            node.extension = "EXTEND"
+            tree.links.new(node.outputs["Alpha"], preview.inputs["Alpha"])
     output = next((n for n in tree.nodes if n.type == "OUTPUT_MATERIAL" and n.is_active_output), None)
     if output is None:
         output = tree.nodes.new("ShaderNodeOutputMaterial")
@@ -268,13 +353,24 @@ def _material(mat, value, issues):
         return ""
     if mat.name not in value.materials:
         _unknown(mat, {"material", "params"}, issues)
+        key = _key(mat, "material", None)
         textures = {}
         if mat.node_tree:
+            if key == FOLIAGE:
+                from velojimaps.visual.gzipstrict import load_catalogue
+                cap = load_catalogue()[FOLIAGE]["textures"]["photo"]["maxSize"]
+                photos = [n for n in mat.node_tree.nodes if n.type == "TEX_IMAGE" and n.label == "veloji:photo"]
+                if len(photos) > 1:
+                    issues.append(source.refusal("material_param", mat.name, "keep one veloji:photo node"))
             for node in mat.node_tree.nodes:
                 if node.type == "TEX_IMAGE" and node.label.startswith("veloji:") and node.image:
                     slot = node.label[7:]
+                    if key == FOLIAGE and slot == "photo":
+                        problem = foliage_problem(node.image, cap)
+                        if problem:
+                            issues.append(source.refusal(problem[0], node.image.name, problem[1]))
                     textures[slot] = _image(node.image, value, issues)
-        value.materials[mat.name] = {"key": _key(mat, "material", None), "params": _key(mat, "params", {}),
+        value.materials[mat.name] = {"key": key, "params": _key(mat, "params", {}),
                                      "textures": textures}
     return mat.name
 
@@ -403,6 +499,8 @@ def read_mesh(obj, value, issues, payload=False, *, tangents=True):
         name = _material(material, value, issues)
         if material is None:
             issues.append(source.refusal("material_unknown", obj.name, "assign a catalogue material to each face"))
+        elif value.materials[name]["key"] == FOLIAGE and not mesh.uv_layers:
+            issues.append(source.refusal("material_param", obj.name, "add a UV map for the foliage photo (UV0)"))
         selection = indices == index
         slot = {"material": name, "faceSizes": sizes[selection]}
         if payload:
@@ -454,5 +552,19 @@ def read(doc, *, payload=False, mesh_key=None):
 def issues_for(doc, *, check_hashes=False):
     value, findings = read(doc)
     findings.extend(source.check(value, check_hashes=check_hashes))
+    # Inspect alpha only on explicit validation, once per image. Do not copy
+    # pixels on every panel redraw or put them in the project fingerprint.
+    if not any("error" in i for i in findings):
+        photos = {m["textures"]["photo"] for m in value.materials.values() if m["key"] == FOLIAGE}
+        for name in sorted(photos):
+            image = bpy.data.images[name]
+            pixels = np.empty(image.size[0] * image.size[1] * 4, dtype=np.float32)
+            image.pixels.foreach_get(pixels)
+            alpha = pixels[3::4]
+            if alpha.max() < CUTOFF or alpha.min() >= CUTOFF:
+                effect = "fully hidden" if alpha.max() < CUTOFF else "fully opaque"
+                findings.append({"code": "foliage_uniform_mask", "where": name, "severity": "warning",
+                                 "actor": "person", "fix": f"The cutout is {effect}. Check alpha against 0.30."})
+            del alpha, pixels
     return [{"code": i["error"], "severity": "error", "where": i["where"], "fix": i["fix"], "actor": "person"}
             if "error" in i else i for i in findings]

@@ -33,6 +33,20 @@
     },
     {
       "fallback": "mat.plain@1",
+      "key": "mat.foliage@1",
+      "minApp": "0.41",
+      "params": {},
+      "preview": "VLJ_Foliage@1",
+      "textures": {
+        "photo": {
+          "colour": "srgb",
+          "maxSize": 2048,
+          "required": true
+        }
+      }
+    },
+    {
+      "fallback": "mat.plain@1",
       "key": "mat.ground@1",
       "minApp": "0.40",
       "params": {},
