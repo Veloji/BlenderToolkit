@@ -13,7 +13,7 @@ The add-on checks the build, copies it to Veloji's local app folder on the heads
 
 ## Set up the computer and headset
 
-1. **Blender.** Use Blender 5.3 with Veloji Maps 0.6.0. For a published release, use the [verified Veloji installer](https://veloji.com/routes#creator-release). If you have a trusted test ZIP for your platform, open **Preferences → Get Extensions**, choose **Install from Disk** from the top-right menu, select the ZIP and enable the extension. Blender includes Python. A local AI bridge is optional.
+1. **Blender.** Use Blender 5.3 with Veloji Maps 0.6.1. For a published release, use the [verified Veloji installer](https://veloji.com/routes#creator-release). If you have a trusted test ZIP for your platform, open **Preferences → Get Extensions**, choose **Install from Disk** from the top-right menu, select the ZIP and enable the extension. Blender includes Python. A local AI bridge is optional.
 2. **Veloji.** Install a Store release that supports Creator tests. Open the updated app once, then quit it completely and return to Quest Home. If a compatible Store release is unavailable, wait for the update. Do not sideload an APK.
 3. **Android Debug Bridge (ADB).** If USB debugging already works, keep your current setup. The add-on looks for ADB in the Android SDK and on `PATH`. On Windows it also checks Meta Quest Developer Hub. If Blender reports `adb_missing`, see [Troubleshooting](#troubleshooting).
 4. **Developer Mode.** If needed, the headset owner should follow [Meta's instructions](https://developers.meta.com/vr/documentation/android-apps/enable-developer-mode/), verify their developer account and join or create a developer organization. In the paired Meta Horizon mobile app, select the headset, then **Headset Settings → Developer Mode**. Enable it and restart the headset if prompted.
@@ -80,9 +80,17 @@ Report the returned `error` and `fix` on failure. For a delivered version, compa
 | `build_not_current` or `quest_invalid_build` | Save and rebuild an editable project. For an archived release, verify the original package and open a fresh test copy under a new name. |
 | `quest_busy` | Wait for the active job to finish before starting another test. |
 
-## Compare texture resolutions
+## Check surface detail
 
-For a 1K versus 2K comparison, choose visible terrain with enough source detail. Change only the texture resolution. Use the same headset, app version, route, geometry, lighting and warm-up for both builds. Repeat each run and report the spread of the results.
+Use **2K by default** for prominent slopes, terrain and road surfaces when the source has enough
+detail and the texture budget allows it. Fit the long edge to 2048 pixels, preserve proportions
+and never upscale. Choose 1K or less for secondary assets. Use 4K only for exceptional detail
+with room in the budget. The [surface guide](README.md#choose-texture-resolution) covers distant
+terrain, procedural walls, grass and sky.
+
+A resolution comparison is optional. When diagnosing a problem, change only resolution. Keep
+headset, app version, route, geometry, lighting and warm-up fixed. Repeat each run and report the
+spread of results. Remove the headset before starting **Benchmark**.
 
 At 72 Hz the frame budget is 13.89 ms. Compare average FPS, frame time at the 99th percentile, GPU time at the 95th percentile, frames longer than 20.83 ms, dropped frames and sampled peak memory. Use `metrics.stretches` to identify the slowest section. Missing or null values mean the measurement was unavailable. Some Meta runtimes also report zero when the dropped-frame counter is unavailable.
 

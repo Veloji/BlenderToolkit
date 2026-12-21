@@ -9,11 +9,10 @@ the import result reports `steering_reset` and the app uses the common steering 
 
 ## Build editable scenery with Blender
 
-For 3D routes, use the offline Veloji Maps add-on in Blender 5.3. Version 0.6.0 pairs with Creator Kit 1.6.0.
-For local headset tests read `v.guide("quest-setup")` first.
-Keep the .blend as the editable source.
-Route-only creators can use the Creator Kit directly. Without Blender, authors can still write the documented
-files themselves. Veloji MCP handles every upload. The Blender add-on needs no Veloji login.
+Use Veloji Maps 0.6.1 in Blender 5.3 with Creator Kit 1.6.0. Keep the .blend as editable source.
+For prominent terrain start at 2K when source and budget allow. See `v.guide("visual-parts")`.
+The add-on runs offline. Veloji MCP handles uploads. Route-only authors can use the Kit directly.
+Read `v.guide("quest-setup")` before local tests.
 
 ## Install and connect
 
@@ -91,14 +90,15 @@ Do not edit or rebuild this copy. For changes, return to the original editable s
    This copies a local test build and reads its report. It creates no draft, upload, group or activity.
    Quit the preview before the next test. The owner can revoke USB debugging access after testing.
 
-Compare builds on the same headset and app version. Keep lighting, ride, geometry and warm-up fixed.
-Prioritize surfaces that cover many pixels, including distant slopes. Compare 1K and 2K with the
-same source. Try 4K only with real detail and enough texture memory. Change resolution alone.
+Default to 2K (2048 px long edge) for prominent slopes, terrain and road surfaces if detail and
+budget allow. Keep proportions. Never upscale. Use 1K or less for minor assets. Reserve 4K for
+exceptional detail with headroom. No A/B test is required. For optional comparisons keep headset,
+app, lighting, ride, geometry and warm-up fixed. Change only resolution.
+
 Report FPS, frame p99, GPU p95, frames over 20.83 ms, dropped frames, sampled peak memory and the
-worst section. Null or absent metrics are unavailable. Some Meta runtimes may return zero for an
-unavailable dropped-frame counter. The four samples represent a solo ride at
-200 W. They cannot establish performance for a whole route or a group. Keep the higher detail when
-repeat measurements and memory leave room at the target refresh rate. At 72 Hz each frame has 13.89 ms.
+worst section. Null or missing means unavailable. Meta may return zero for an unavailable dropped
+frame counter. Four solo samples at 200 W cannot predict a whole ride or group. At 72 Hz allow
+headroom within 13.89 ms per frame.
 
 ## Check for edits
 
@@ -165,13 +165,20 @@ and restore the saved world matrix. Update the view layer again before checking 
 The exporter uses the resulting world transform. A parent move can change the exported placement
 even when all mesh files are reused.
 
+### Surface detail
+
+Default to 2K (2048 px long edge) on prominent slopes, terrain and road surfaces when the source
+and budget allow. Keep proportions. Never upscale. Use 1K or less for minor assets, 4K rarely.
+The exporter keeps image dimensions. Mesh LOD reduces geometry. Mipmaps filter textures.
+Keep full mipmaps and UV-mapped `mat.ground@1` photos on prominent distant slopes. Reserve
+`mat.far@1` for colour and silhouette. Avoid global mip bias. For procedural windows use
+`mat.building@1` on walls without window geometry. For grass cards use Alpha Cutout up to 2048 px.
+Sky uses a single level.
+
 ### Link a ground texture
 
-Use a UV-mapped mesh and an image on disk beside the saved project. The material panel and
-`set_material(material, key, params)` both create labelled Image Texture nodes for the catalogue
-slots. Assign the image to the node labelled `veloji:<slot>` after selecting the material.
-For a ground mesh called `ground` in your script, with a saved .blend and an image at
-`textures/ground.png`, use the following example.
+The material panel and `set_material(material, key, params)` create nodes labelled `veloji:<slot>`.
+For a UV-mapped mesh `ground`, link an image beside the saved .blend.
 
 ```python
 import bpy, veloji_maps as v

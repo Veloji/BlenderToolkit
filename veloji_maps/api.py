@@ -10,7 +10,7 @@ import json
 import os
 import sys
 
-ADDON_VERSION = "0.6.0"
+ADDON_VERSION = "0.6.1"
 CONVENTIONS_VERSION = 2              # VLJ_Map["veloji_schema"] (spec/blender_scene.md)
 MAX_RESULT_BYTES = 8 * 1024
 MAX_LONG_BYTES = 20000               # guide() and help()
@@ -952,7 +952,7 @@ def save(reason):
     return {"saved": os.path.basename(bpy.data.filepath), "reason": str(reason)[:200]}
 
 
-@public("the text for Claude: how to make, check and build a map with this add-on (topic: all, or one section)",
+@public("guide topics include visual-parts for 2K terrain, LODs and facades, quest-setup for USB tests, or all",
         long=True)
 def guide(topic="all"):
     path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "guide.md")

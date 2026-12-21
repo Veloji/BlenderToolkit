@@ -2,7 +2,7 @@
 
 Create an editable cycling route with 3D scenery in Blender. Add landmarks, adjust the course and timed segments, then build a map that Veloji can check and load. The project stays on your computer.
 
-**[Download Veloji Maps 0.6.0 for Windows x64](https://github.com/Veloji/BlenderToolkit/releases/tag/v0.6.0)** · [Guide for AI assistants](veloji_maps/guide.md) · [Connect to Veloji MCP](https://mcp.veloji.com/docs)
+**[Download Veloji Maps 0.6.1 for Windows x64](https://github.com/Veloji/BlenderToolkit/releases/tag/v0.6.1)** · [Guide for AI assistants](veloji_maps/guide.md) · [Connect to Veloji MCP](https://mcp.veloji.com/docs)
 
 This release targets Blender 5.3 on Windows x64 with SSE4.1. The add-on works offline. A local AI assistant can use it through a Blender bridge or a background Blender process. Use [the Creator Kit](https://mcp.veloji.com/docs/format) directly if you prefer to create a route without Blender.
 
@@ -19,7 +19,7 @@ Use Python 3.11 or newer. Python 3.13 is the tested Windows version. Open [Veloj
 Use Python 3.13 and OpenSSL or Git for Windows. Choose one of the following options in a fresh directory. The installer refuses to overwrite a previous installation.
 
 - `python -I -B setup_veloji.py VelojiTools` downloads, verifies and unpacks Creator Kit 1.6.0.
-- Add `--scenery` to also download and verify Veloji Maps 0.6.0. In Blender 5.3 choose **Edit → Preferences → Get Extensions → menu → Install from Disk** and select the verified extension ZIP intact.
+- Add `--scenery` to also download and verify Veloji Maps 0.6.1. In Blender 5.3 choose **Edit → Preferences → Get Extensions → menu → Install from Disk** and select the verified extension ZIP intact.
 - For a fresh test instead, use `python -I -B setup_veloji.py VelojiTest --blender "C:/Program Files/Blender Foundation/Blender 5.3/blender.exe"`. This installs the extension in a new local profile. Keep the two printed environment variables active for each Blender invocation. Leave out `--factory-startup` so Blender loads the extension.
 
 GitHub's source archives omit the texture encoder. Use the signed Windows x64 ZIP to install the extension. SHA-256 `64c7bc2f1f319ef6f3c67314b554dd7b6fd8498616dffa94d0a29cd027dcc18b`.
@@ -82,17 +82,31 @@ and bake any mapping into UV0 first.
 3. Save and rebuild. Check for seams at reduced mip levels, particularly on oblique surfaces.
    Offline Repeat costs geometry and cannot reproduce every filtering detail of a wrapping sampler.
 
-## Compare 1K and 2K
+## Choose texture resolution
 
-Prioritize surfaces by their size on the rider’s screen. Distant cliffs that fill the view can benefit
-more than small nearby props. Start with 1K and compare 2K from the same detailed source. Try 4K
-only if source detail survives at riding distance and the memory budget allows it. Doubling both
-dimensions roughly quadruples texture memory at a fixed compression block size.
+Use **2K by default** for mountain slopes, terrain and road surfaces that fill the rider’s view
+when source detail and memory allow. Fit the image within 2048 pixels on the long side and keep
+its aspect ratio. A 4096 × 2048 source becomes 2048 × 1024. Keep a smaller original at its native
+size. Never upscale. Use 1K or less for secondary surfaces. Reserve 4K for exceptional detail
+that stays visible on the ride and fits the budget.
 
-Use the same headset, client, route, geometry and warm-up. Change only the texture resolution.
-Remove the headset before running **Benchmark**. Compare repeated runs of the same four sections,
-especially frame p99, GPU p95, dropped frames and peak memory. A solo sample does not predict
-an entire ride or group performance. Leave room below the frame budget.
+Prepare the linked file at the chosen dimensions. The add-on preserves its size. At ASTC 6×6
+a square 2K image with all mip levels takes about 2.4 MiB of compressed texture data. A 4K image
+takes about 9.5 MiB. Check the combined cost of surfaces visible together.
+
+- **Distant slopes.** A mountain can fill the view from far away. Keep its broad rock and
+  vegetation patterns with UV0 and an sRGB photo on `mat.ground@1`. Retain the full mip chain.
+  Reserve `mat.far@1` for shapes that only need silhouette and vertex colour.
+- **Mesh LOD and mipmaps.** Mesh LOD changes geometric detail. Mipmaps filter texture detail
+  as coverage shrinks. A simplified mesh can keep its photo. Avoid global mip bias.
+- **Walls.** Use `mat.building@1` and **Map Selected Walls** for procedural windows without
+  modelling individual panes. Keep geometry for features that affect the silhouette.
+- **Grass and sky.** For grass cards use Alpha Cutout with straight alpha, sRGB and up to
+  2048 pixels per side. The exporter uses ASTC 4×4 with mipmaps for these cards. Sky images
+  use a single level and their own framing.
+
+No 1K versus 2K trial is required. If you need a comparison, use [the Quest checklist](QUEST.md#check-surface-detail).
+Remove the headset before running **Benchmark**.
 
 ## Build from source
 
