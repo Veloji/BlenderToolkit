@@ -60,7 +60,7 @@ def scenery_digest(value, *, checked=False):
         if source is None or image.is_dirty:
             # The encoder consumes Blender pixels when there is no clean relative file.
             source = [image.filepath, _digest(scene_visual.image_pixels(image, release=False))]
-        textures[name] = [source, image.colorspace_settings.name, image.alpha_mode, image.is_dirty]
+        textures[name] = [source, *scene_visual.interpretation(image), image.is_dirty]
     blocks = [dict(block, levels=[dict(level, path=link(level["path"], level["sha256"]))
                                   for level in block["levels"]]) for block in value.blocks]
 

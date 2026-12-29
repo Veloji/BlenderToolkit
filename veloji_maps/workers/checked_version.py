@@ -26,7 +26,7 @@ def fingerprint(scene, meshes, route, based, sources):
     import velojimaps
     from velojimaps.visual import gzipstrict
     from velojimaps_visual import __version__, texture
-    from .. import api
+    from .. import api, scene_visual
 
     for name, settings in scene.textures.items():
         image = bpy.data.images[name]
@@ -35,10 +35,18 @@ def fingerprint(scene, meshes, route, based, sources):
         if "sourceHash" not in settings:
             with settings["path"].open("rb") as stream:
                 settings["sourceHash"] = hashlib.file_digest(stream, "sha256").hexdigest()
-        settings["interpretation"] = [image.colorspace_settings.name, image.alpha_mode]
+        settings["interpretation"] = scene_visual.interpretation(image)
     # Compare the mesh bytes actually emitted. Blender can produce slightly different
     # floating-point normals for the same packed normal in two fresh processes.
-    groups = [dict(row, files=[part.entry for part in row["files"]]) for row in meshes]
+    def entries(row):
+        return dict(row, files=[part.entry for part in row["files"]])
+
+    groups = []
+    for row in meshes:
+        group = entries(row)
+        if "lods" in row:
+            group["lods"] = [entries(level) for level in row["lods"]]
+        groups.append(group)
     evaluated = dict(vars(scene), meshes=groups)
     # Receipt version 2 covers streamed splat levels stored without gzip.
     key = [2, api.ADDON_VERSION, bpy.app.version_string, velojimaps.__version__, __version__,

@@ -7,13 +7,15 @@ Use the **Veloji** sidebar in Blender's 3D Viewport to test a local map over USB
 | Ride the map solo and inspect the scenery | **Test on Quest** | `v.test_on_quest()` |
 | Measure performance across four sections | **Benchmark** | `v.benchmark()` |
 
+Before measuring, quit Meta Quest Developer Hub on the computer and leave ADB connected. Hub polling can affect frame timing.
+
 **Remove the headset before starting Benchmark and leave it off for the entire run.** The camera moves automatically between sections. Keep the headset awake. Discard the run if it goes to sleep.
 
 The add-on checks the build, copies it to Veloji's local app folder on the headset and reads the result. A later test can reuse a verified copy or replace the previous test copy for this project and headset. Testing creates no upload, draft, group session or recorded activity.
 
 ## Set up the computer and headset
 
-1. **Blender.** Use Blender 5.3 with Veloji Maps 0.6.1. For a published release, use the [verified Veloji installer](https://veloji.com/routes#creator-release). If you have a trusted test ZIP for your platform, open **Preferences → Get Extensions**, choose **Install from Disk** from the top-right menu, select the ZIP and enable the extension. Blender includes Python. A local AI bridge is optional.
+1. **Blender.** Use Blender 5.3 with Veloji Maps 0.7.0. For a published release, use the [verified Veloji installer](https://veloji.com/routes#creator-release). If you have a trusted test ZIP for your platform, open **Preferences → Get Extensions**, choose **Install from Disk** from the top-right menu, select the ZIP and enable the extension. Blender includes Python. A local AI bridge is optional.
 2. **Veloji.** Install a Store release that supports Creator tests. Open the updated app once, then quit it completely and return to Quest Home. If a compatible Store release is unavailable, wait for the update. Do not sideload an APK.
 3. **Android Debug Bridge (ADB).** If USB debugging already works, keep your current setup. The add-on looks for ADB in the Android SDK and on `PATH`. On Windows it also checks Meta Quest Developer Hub. If Blender reports `adb_missing`, see [Troubleshooting](#troubleshooting).
 4. **Developer Mode.** If needed, the headset owner should follow [Meta's instructions](https://developers.meta.com/vr/documentation/android-apps/enable-developer-mode/), verify their developer account and join or create a developer organization. In the paired Meta Horizon mobile app, select the headset, then **Headset Settings → Developer Mode**. Enable it and restart the headset if prompted.

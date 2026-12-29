@@ -164,6 +164,44 @@ def classes():
             self.layout.label(text="The source stays hidden outside the export.")
             self.layout.label(text="Inspect tile seams and retest your frame time.")
 
+    class VELOJI_OT_set_mesh_lod(bpy.types.Operator):
+        """Select an alternate mesh, then the active base mesh. Edit distance or enter zero to detach"""
+        bl_idname = "veloji.set_mesh_lod"
+        bl_label = "Set Mesh Level"
+        bl_options = {"REGISTER", "UNDO"}
+
+        from_m: bpy.props.FloatProperty(name="From (m)", min=0, default=500, precision=3)
+        base: bpy.props.StringProperty(options={"HIDDEN"})
+        alternate: bpy.props.StringProperty(options={"HIDDEN"})
+
+        @classmethod
+        def poll(cls, context):
+            return (_SceneryTool.poll(context) and len(context.selected_objects) == 2
+                    and context.active_object in context.selected_objects
+                    and all(o.type == "MESH" for o in context.selected_objects))
+
+        def invoke(self, context, event):
+            self.base = context.active_object.name
+            other = next(o for o in context.selected_objects if o != context.active_object)
+            self.alternate = other.name
+            self.from_m = other.get("veloji_lod_from_mm", 500000) / 1000
+            return context.window_manager.invoke_props_dialog(self, width=380)
+
+        def draw(self, context):
+            self.layout.label(text=f"Base: {self.base}")
+            self.layout.label(text=f"Alternate: {self.alternate}")
+            self.layout.prop(self, "from_m")
+            self.layout.label(text="Replaces the whole group. Zero detaches the mesh.")
+            self.layout.label(text="Detached meshes export separately.", icon="INFO")
+
+        def execute(self, context):
+            result = api.set_mesh_lod(self.base, self.alternate, round(self.from_m, 3), apply=True)
+            if not result["ok"]:
+                self.report({"ERROR"}, result["fix"])
+                return {"CANCELLED"}
+            self.report({"INFO"}, result["effect"])
+            return {"FINISHED"}
+
     class VELOJI_PT_maps(bpy.types.Panel):
         bl_label = "Veloji Maps"
         bl_idname = "VELOJI_PT_maps"
@@ -186,6 +224,9 @@ def classes():
             actions.operator("veloji.prepare_facades")
             actions.operator("veloji.repeat_ground")
             tools.label(text="Select wall faces in Edit Mode first.", icon="INFO")
+            tools.label(text="Select alternate, then base mesh.")
+            tools.operator_context = "INVOKE_DEFAULT"
+            tools.operator("veloji.set_mesh_lod")
             result = api.quest_job()
             box = self.layout.box()
             box.label(text="Quest  •  USB")
@@ -207,17 +248,29 @@ def classes():
     from velojimaps.visual.gzipstrict import load_catalogue
     from . import scene_visual
     catalogue = load_catalogue()
-    foliage = scene_visual.FOLIAGE
-    hint = "Two-sided leaves, fences or signs. RGBA alpha below 0.30 is hidden. Requires a compatible 0.41+ client"
-    choices = [(key, "Alpha Cutout" if key == foliage else key, hint if key == foliage else "")
-               for key in catalogue]
+    foliage, cutouts = scene_visual.FOLIAGE, scene_visual.CUTOUTS
+    names = {foliage: ("Alpha Cutout", "Two-sided leaves, fences or signs, lit by the app. Alpha below 0.30 is hidden"),
+             scene_visual.BILLBOARD: ("Fixed Leaves", "Two-sided leaves with your own light in the colour attribute "
+                                      "Color. They never turn. Alpha below 0.30 is hidden"),
+             scene_visual.REPEAT: ("Repeating Photo", "A tiling photo on the first UV map"),
+             scene_visual.BAKED: ("Baked Shadows", "A tiling photo on the first UV map and a shadow picture on the "
+                                  "second, made by v.bake_shadows()")}
+    choices = [(key, names[key][0], f"{names[key][1]}. Needs app {entry['minApp']} or later") if key in names
+               else (key, key, "") for key, entry in catalogue.items()]
+    title = {key: name for key, name, _ in choices}
 
-    def cutout_help(layout):
+    def material_help(layout, key):
+        if key not in names:
+            return
         col = layout.column(align=True)
-        cap = catalogue[foliage]["textures"]["photo"]["maxSize"]
-        col.label(text="Both sides • Alpha ≥ 0.30")
-        col.label(text=f"UV0 • sRGB RGBA • Up to {cap} × {cap}")
-        col.label(text="0.41+ • Older clients show solid faces", icon="INFO")
+        if key in cutouts:
+            cap = catalogue[key]["textures"]["photo"]["maxSize"]
+            col.label(text="Both sides • Alpha ≥ 0.30")
+            col.label(text=f"UV0 • sRGB RGBA • Up to {cap} × {cap}")
+        if key == scene_visual.BILLBOARD:
+            col.label(text="Not lit by the app • Light in Color, 0.8 = photo")
+        older = "solid faces" if key in cutouts else "a plain colour"
+        col.label(text=f"{catalogue[key]['minApp']}+ • Older apps show {older}", icon="INFO")
 
     class VELOJI_OT_set_material(bpy.types.Operator):
         bl_idname = "veloji.set_material"
@@ -238,8 +291,8 @@ def classes():
 
         def draw(self, context):
             self.layout.prop(self, "key")
-            if self.key == foliage:
-                cutout_help(self.layout)
+            material_help(self.layout, self.key)
+            if self.key in cutouts:
                 if scene_visual.existing_mask(context.material):
                     self.layout.label(text="Existing colour and alpha image detected", icon="IMAGE_DATA")
             for name in catalogue[self.key]["params"]:
@@ -256,6 +309,8 @@ def classes():
             if not result["ok"]:
                 self.report({"ERROR"}, result["fix"])
                 return {"CANCELLED"}
+            for notice in result.get("notices", ()):
+                self.report({"WARNING"}, notice["message"])
             return {"FINISHED"}
 
     for entry in catalogue.values():
@@ -279,17 +334,19 @@ def classes():
         def draw(self, context):
             mat = context.material
             key = mat.get("veloji_material")
-            self.layout.operator("veloji.set_material", text="Alpha Cutout" if key == foliage else key or "Choose material")
+            self.layout.operator("veloji.set_material", text=title.get(key, key) or "Choose material")
             if key == "mat.building@1":
                 self.layout.label(text="Use Map Selected Walls for facade UVs.", icon="INFO")
-            if key == foliage:
-                cutout_help(self.layout)
+            material_help(self.layout, key)
+            if key in cutouts:
                 mesh = getattr(context.object, "data", None)
                 if hasattr(mesh, "uv_layers"):
                     if not mesh.uv_layers:
                         self.layout.label(text="Add a UV map for the cutout", icon="ERROR")
                     elif not mesh.uv_layers[0].active_render:
                         self.layout.label(text="Use UV0 for rendering to match export", icon="INFO")
+                    if key == scene_visual.BILLBOARD and "Color" not in mesh.color_attributes:
+                        self.layout.label(text="No Color yet: black here, plain photo in the game", icon="INFO")
             elif not key and foliage in catalogue and scene_visual.existing_mask(mat):
                 self.layout.operator("veloji.set_material", text="Use Alpha Cutout", icon="IMAGE_ALPHA").key = foliage
             if mat.node_tree:
@@ -298,16 +355,18 @@ def classes():
                         col = self.layout.column()
                         col.label(text=node.label[7:].title())
                         col.template_ID(node, "image", open="image.open")
-                        if key == foliage and node.label == "veloji:photo":
+                        if key == scene_visual.BAKED and node.label == "veloji:shadow" and not node.image:
+                            col.label(text="Made by v.bake_shadows()")
+                        if key in cutouts and node.label == "veloji:photo":
                             if not node.image:
                                 col.label(text="Choose a linked RGBA image", icon="INFO")
                             elif node.image.packed_file:
                                 col.label(text="Unpack this image before export", icon="ERROR")
                             else:
-                                cap = catalogue[foliage]["textures"]["photo"]["maxSize"]
+                                cap = catalogue[key]["textures"]["photo"]["maxSize"]
                                 problem = scene_visual.foliage_problem(node.image, cap)
                                 if problem:
                                     col.label(text=problem[1], icon="ERROR")
 
     return [VELOJI_OT_test_on_quest, VELOJI_OT_benchmark, VELOJI_OT_prepare_facades,
-            VELOJI_OT_repeat_ground, VELOJI_PT_maps, VELOJI_OT_set_material, VELOJI_PT_material]
+            VELOJI_OT_repeat_ground, VELOJI_OT_set_mesh_lod, VELOJI_PT_maps, VELOJI_OT_set_material, VELOJI_PT_material]

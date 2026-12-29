@@ -302,7 +302,12 @@ def authored_file(pixels, colour_space, *, sky=False, block=6, max_size=None, to
                             max_size=max_size, threads=min(4, os.cpu_count() or 1), tools=tools, pin=pin)
     except VisualError as exc:
         if exc.code == "texture_too_large":
-            raise VisualError(exc.code, "use 8x8 or a smaller image") from exc
+            limit = min(max_size, SIDE_MAX) if max_size is not None else SIDE_MAX
+            if max(w, h) > limit:
+                fix = f"resize the source image to at most {limit} pixels per side and preserve its aspect ratio"
+            else:
+                fix = "reduce the source image dimensions to fit the 32 MiB raw and 16 MiB stored limits"
+            raise VisualError(exc.code, fix) from exc
         if exc.code != "texture_encoder_missing":
             raise
         try:

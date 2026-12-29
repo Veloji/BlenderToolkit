@@ -40,7 +40,8 @@ MEMBERS = {
     "file": ("codec", "format", "platforms", "rawSize", "sha256", "size"),
     "block": ("core", "id", "lods", "needMm", "placement"),
     "lod": ("files", "splats", "untilMm"),
-    "mesh": ("collision", "drawMm", "files", "id", "material", "needMm", "placement"),
+    "mesh": ("collision", "drawMm", "files", "id", "lods", "material", "needMm", "placement"),
+    "mesh_lod": ("files", "fromMm"),
     "material": ("fallback", "key", "params", "textures"),
     "sky": ("file", "yawMdeg"),
     "hidden": ("fromMm", "meshes", "toMm"),
@@ -58,6 +59,12 @@ class Index:
         self.document = document
         self.skipped = skipped
         self.listed = listed
+
+
+def _mesh_files(mesh):
+    yield from mesh["files"]
+    for level in mesh.get("lods", []):
+        yield from level["files"]
 
 
 def _is_int(v):
@@ -170,6 +177,15 @@ class _Reader:
             path = ["meshes", i]
             self.members(m, "mesh", path, ("files", "id", "material", "placement"))
             self.names(m["files"], _pointer(path))
+            if "lods" in m:
+                if not isinstance(m["lods"], list) or not 1 <= len(m["lods"]) <= 3:
+                    raise _schema(f"{_pointer(path)}: 1 to 3 alternate meshes")
+                for j, level in enumerate(m["lods"]):
+                    at = path + ["lods", j]
+                    self.members(level, "mesh_lod", at, MEMBERS["mesh_lod"])
+                    self.names(level["files"], _pointer(at))
+                    if not _is_int(level["fromMm"]):
+                        raise _schema(f"{_pointer(at)}/fromMm: integer")
             self.place(m["placement"], _pointer(path))
             self.members(m["material"], "material", path + ["material"], MEMBERS["material"])
             mat = m["material"]
@@ -261,7 +277,24 @@ class _Reader:
                     kept_lods.append(lod)
             b["lods"] = kept_lods
         for m in doc.get("meshes", []):
+            base_count = len(m["files"])
             m["files"] = [n for n in m["files"] if ref(n, "vmesh@1", f"mesh {m['id']}")]
+            if "lods" in m:
+                kept = []
+                previous = 0
+                for level in m["lods"]:
+                    start = level["fromMm"]
+                    if not previous < start <= LENGTH_MAX or start >= m.get("drawMm", LENGTH_MAX + 1):
+                        raise Refused("index_lod_order", f"mesh {m['id']}")
+                    previous = start
+                    # Visit all references, even after an unsupported part in reader mode.
+                    ok = [ref(n, "vmesh@1", f"mesh {m['id']}") for n in level["files"]]
+                    if len(m["files"]) == base_count and all(ok):
+                        kept.append(level)
+                if kept:
+                    m["lods"] = kept
+                else:
+                    del m["lods"]
             m["material"]["textures"] = {slot: n for slot, n in m["material"]["textures"].items()
                                          if ref(n, "ktx2astc@1", f"mesh {m['id']}")}
         if "sky" in doc and not ref(doc["sky"]["file"], "ktx2astc@1", "the sky"):
@@ -525,7 +558,7 @@ def budget(doc, files, route, step_mm=None):
         running += diff[i]
         peak = max(peak, running)
     for m in doc.get("meshes", []):
-        start.update(m["files"])
+        start.update(_mesh_files(m))
         start.update(m["material"]["textures"].values())
     if "sky" in doc:
         start.add(doc["sky"]["file"])
@@ -558,6 +591,18 @@ def _summary(entry, decoded, finest):
                            texture_levels=len(decoded.levels))
 
 
+def _mesh_requirements(doc, cat):
+    """Keep the union of checks for parts shared by meshes with different material keys."""
+    checks = {"mat.baked@1": vmesh.check_shadow_uv, "mat.billboard@1": vmesh.check_billboard}
+    required = {}
+    for mesh in doc.get("meshes", []):
+        key = mesh["material"]["key"]
+        if key in checks and key in cat:
+            for name in _mesh_files(mesh):
+                required.setdefault(name, {})[key] = checks[key]
+    return required
+
+
 def _check_files(index, fetch, route, cat, mode, resident_cap, counts_only=False):
     doc = index.document
     finest = [b["lods"][0]["files"] for b in doc.get("splatBlocks", [])] if counts_only else []
@@ -565,12 +610,16 @@ def _check_files(index, fetch, route, cat, mode, resident_cap, counts_only=False
     single = {parts[0] for parts in finest if len(parts) == 1}
     cores = {}
     files = {}
+    # Check every referenced LOD before a streaming validation drops the UV buffers.
+    required = _mesh_requirements(doc, cat)
     for name in sorted(index.listed):
         stored = fetch(name)
         if stored is None:
             raise Refused("hash_blob", f"{name} is not there")
         entry = index.listed[name]
         decoded = read_file(entry, stored)
+        for validate in required.get(name, {}).values():
+            validate(decoded, name)
         # A complete finest level needs only its quantiles. Preserve coordinates
         # if the same file participates in a level spanning multiple files.
         if name in single:
@@ -704,12 +753,16 @@ def read_scenery(files, mode="checker", catalogue=None, platform="android", resi
     if index.document["routeLengthMm"] != route.length_mm:
         return whole
     skipped = list(index.skipped)
+    required = _mesh_requirements(index.document, cat)
     for listed, e in sorted(index.listed.items()):
         data = _blob(files, listed)
         try:
             if data is None:
                 raise Refused("hash_blob", "not there")
-            read_file(e, data)
+            decoded = read_file(e, data)
+            for validate in required.get(listed, {}).values():
+                validate(decoded, listed)
+            del decoded
         except Refused:
             skipped.append("file:" + listed[7:19])
     return sorted(set(skipped))

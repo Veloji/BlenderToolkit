@@ -89,7 +89,8 @@ def build_scenery(scenery, route, out, cache=None, astcenc=None, *, images=None,
             rule = entry["textures"][slot]
             slots[slot] = image(name, rule["colour"], rule["maxSize"])
         row["material"] = dict(desc, textures=slots)
-        row["files"] = [keep(part if cache else index.visual_file("vmesh@1", part)) for part in row["files"]]
+        for level in (row, *row.get("lods", [])):
+            level["files"] = [keep(part if cache else index.visual_file("vmesh@1", part)) for part in level["files"]]
         if row["drawMm"] is None:
             del row["drawMm"]
 

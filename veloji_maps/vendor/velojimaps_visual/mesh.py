@@ -304,10 +304,13 @@ def _group_files(slots, place):
 def build_groups(objects, *, cache=None, prepared=False):
     """One material per output row. Combine member geometry in authored object order."""
     from velojimaps.visual import placement
-    from velojimaps_visual.source import is_similarity
+    from velojimaps_visual.source import check_mesh_lods, is_similarity
 
+    objects = list(objects)
+    check_mesh_lods(objects)
     grouped = {}
-    for obj in sorted(objects, key=lambda o: o["object"]):
+    # Process base members first to preserve their material order and stable ids.
+    for obj in sorted(objects, key=lambda o: (o.get("lodFromMm", 0), o["object"])):
         for slot in obj["slots"]:
             sizes = np.asarray(slot["faceSizes"])
             if np.any((sizes != 3) & (sizes != 4)):
@@ -340,14 +343,24 @@ def build_groups(objects, *, cache=None, prepared=False):
                     if name not in used_names:
                         used_names.add(name)
                         break
+            # Choose the frame above using every level, then encode each level separately.
+            levels = {}
+            for (obj, _), slot in zip(members, slots):
+                levels.setdefault(obj.get("lodFromMm", 0), []).append(slot)
+            members = [(o, slot) for o, slot in members if not o.get("lodFromMm", 0)]
             own = sorted({tuple(r) for o, _ in members for r in o["needMm"]})
             needed = [list(r) for r in own] if all(o["needMm"] for o, _ in members) else []
             draws = [o["drawMm"] for o, _ in members]
-            if cache is None:
-                files = _group_files(slots, place)
-            else:
-                files = cache.mesh_files(slots, place, lambda: _group_files(slots, place), prepared=prepared)
-            rows.append({"id": name, "material": material, "placement": place, "files": files,
-                         "members": [o["name"] for o, _ in members], "ground": any(o["ground"] for o, _ in members),
-                         "needMm": needed, "drawMm": max(draws) if all(v is not None for v in draws) else None})
+
+            def encode(batch):
+                if cache is None:
+                    return _group_files(batch, place)
+                return cache.mesh_files(batch, place, lambda: _group_files(batch, place), prepared=prepared)
+
+            row = {"id": name, "material": material, "placement": place, "files": encode(levels.pop(0)),
+                   "members": [o["name"] for o, _ in members], "ground": any(o["ground"] for o, _ in members),
+                   "needMm": needed, "drawMm": max(draws) if all(v is not None for v in draws) else None}
+            if levels:
+                row["lods"] = [{"fromMm": start, "files": encode(batch)} for start, batch in levels.items()]
+            rows.append(row)
     return rows

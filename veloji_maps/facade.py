@@ -53,11 +53,6 @@ def _slot(mesh):
         result = scene_visual.set_material(mat.name, "mat.building@1", {})
         if not result["ok"]:
             raise ValueError(result["fix"])
-        tree = mat.node_tree
-        tint = tree.nodes.new("ShaderNodeVertexColor")
-        tint.layer_name = "Color"
-        tint.location = (-350, 370)
-        tree.links.new(tint.outputs["Color"], tree.nodes["Veloji Preview"].inputs["Colour"])
         mesh.materials.append(mat)
     except Exception:
         if not mat.users:
@@ -126,8 +121,15 @@ def prepare_facades(object_name, *, kind="house", seed=.5, colour=DEFAULT_COLOUR
         tint = copy.color_attributes.get("Color")
         if not tint:
             tint = copy.color_attributes.new(name="Color", type="FLOAT_COLOR", domain="CORNER")
-            # Leave unselected slots white where no tint was previously present.
-            tint.data.foreach_set("color", np.ones(len(tint.data)*4, dtype=np.float32))
+            # Leave unselected faces white where no tint was previously present. White brightens Fixed Leaves: keep
+            # those unpainted, all four channels zero. The same for Alpha Cutout, which the app draws without this
+            # colour: its leaves may become fixed ones later.
+            leaves = [i for i, m in enumerate(copy.materials)
+                      if m and m.get("veloji_material") in scene_visual.CUTOUTS]
+            of_leaves = np.isin(scene_visual._array(copy.polygons, "material_index", dtype=np.int32), leaves)
+            fill = np.ones((len(tint.data), 4), dtype=np.float32)
+            fill[np.repeat(of_leaves, scene_visual._array(copy.polygons, "loop_total", dtype=np.int32))] = 0
+            tint.data.foreach_set("color", fill.ravel())
         # If imported normals already exist they can override flat shading.
         # Preserve the non-wall corners while giving each wall its own normal.
         custom = None

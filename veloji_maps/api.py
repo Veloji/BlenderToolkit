@@ -10,7 +10,7 @@ import json
 import os
 import sys
 
-ADDON_VERSION = "0.6.1"
+ADDON_VERSION = "0.7.0"
 CONVENTIONS_VERSION = 2              # VLJ_Map["veloji_schema"] (spec/blender_scene.md)
 MAX_RESULT_BYTES = 8 * 1024
 MAX_LONG_BYTES = 20000               # guide() and help()
@@ -19,16 +19,26 @@ FOREIGN_LIBRARY = None               # the file of a velojimaps imported from el
 PUBLIC = {}                          # name -> (function, one-line contract)
 
 
+def _file_of(module):
+    return os.path.abspath(getattr(module, "__file__", "") or "")
+
+
 def use_vendor(vendor):
-    """Called by register(): remember the vendored folder; refuse to run if another velojimaps is already imported."""
+    """Called by register(): remember the vendored folder; refuse to run if another velojimaps is already imported.
+
+    An update in a running Blender imports this module anew but leaves the old version's libraries loaded, so the
+    first call drops them. Later calls (the add-on disabled and enabled) must not: this version's modules hold them."""
     global VENDOR, FOREIGN_LIBRARY
+    inside = os.path.abspath(vendor) + os.sep
+    if VENDOR is None:
+        for name, module in list(sys.modules.items()):
+            if name.split(".")[0] in ("velojimaps", "velojimaps_visual") and _file_of(module).startswith(inside):
+                del sys.modules[name]
     VENDOR = vendor
     loaded = sys.modules.get("velojimaps")
     FOREIGN_LIBRARY = None
-    if loaded is not None:
-        where = os.path.abspath(getattr(loaded, "__file__", "") or "")
-        if not where.startswith(os.path.abspath(vendor) + os.sep):
-            FOREIGN_LIBRARY = where
+    if loaded is not None and not _file_of(loaded).startswith(inside):
+        FOREIGN_LIBRARY = _file_of(loaded)
 
 
 def _size(res):
@@ -708,7 +718,35 @@ def repeat_ground(object_name, *, apply=False, max_vertices=180000):
     return prepare(object_name, apply=apply, max_vertices=max_vertices)
 
 
-@public("choose a catalogue material and set its preview. For Alpha Cutout use mat.foliage@1, {}, UV0 and an sRGB RGBA veloji:photo", mutating=True)
+@public("preview a supplied mesh level in metres (app 0.42+). Use apply=True to assign, zero to detach. See guide('mesh-lods')",
+        mutating=True)
+def set_mesh_lod(base, alternate, from_m, apply=False):
+    from . import scene_visual
+    return scene_visual.set_mesh_lod(base, alternate, from_m, apply)
+
+
+@public("agent discovery of static casters and photo receivers in VLJ_Scenery. See guide('native-surfaces')")
+def surface_plan(*, offset=0, limit=12):
+    from . import surfaces
+    return surfaces.plan(offset, limit)
+
+
+@public("preview UV0 Repeat, then apply=True for mat.repeat@1 with no extra triangles (app 0.42+)", mutating=True)
+def native_repeat(object_name, *, apply=False):
+    from . import surfaces
+    return surfaces.prepare(object_name, apply=apply)
+
+
+@public("preview static casters or pass object names. apply=True bakes UV1 and keeps repeating UV0 (app 0.42+)",
+        mutating=True)
+def bake_shadows(object_name, *, casters=None, sun_direction=None, resolution=512, strength=0.75, apply=False):
+    from . import surfaces
+    return surfaces.prepare(object_name, apply=apply, bake=True, casters=casters, sun_direction=sun_direction,
+                            resolution=resolution, strength=strength)
+
+
+@public("choose one of the ten materials and set its preview. Alpha Cutout is mat.foliage@1, Fixed Leaves is "
+        "mat.billboard@1: both take {}, UV0 and an sRGB RGBA veloji:photo. See guide('materials')", mutating=True)
 def set_material(material, key, params):
     from . import scene_visual
     return scene_visual.set_material(material, key, params)
@@ -952,21 +990,28 @@ def save(reason):
     return {"saved": os.path.basename(bpy.data.filepath), "reason": str(reason)[:200]}
 
 
-@public("guide topics include visual-parts for 2K terrain, LODs and facades, quest-setup for USB tests, or all",
-        long=True)
+@public("guide topics: materials for all ten materials and fixed leaves, visual-parts for 2K terrain and cutouts, "
+        "native-surfaces for tiling photos and baked shadows, mesh-lods for mesh levels, facades, quest-setup for USB "
+        "tests, or all. How scenery should look is in the Veloji MCP tool read_scenery_guide", long=True)
 def guide(topic="all"):
-    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "guide.md")
+    extra = {"materials": "materials.md", "native-surfaces": "native-surfaces.md", "mesh-lods": "mesh-lods.md"}
+    if isinstance(topic, str):
+        topic = topic.strip().lower()
+    name = extra.get(topic, "guide.md") if isinstance(topic, str) else "guide.md"
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), name)
     with open(path, encoding="utf-8") as fh:
         text = fh.read()
+    if name != "guide.md":
+        return {"topic": topic, "text": text}
     if topic in (None, "", "all"):
         return {"topic": "all", "text": text}
     sections = {}
     for part in text.split("\n## ")[1:]:
         title, _, body = part.partition("\n")
         sections[title.strip().lower()] = body.strip()
-    if topic.lower() not in sections:
-        return {"ok": False, "error": "unknown_topic", "fix": "one of: all, " + ", ".join(sorted(sections))}
-    return {"topic": topic.lower(), "text": sections[topic.lower()][:6000]}
+    if topic not in sections:
+        return {"ok": False, "error": "unknown_topic", "fix": "one of: all, " + ", ".join(sorted(set(extra) | set(sections)))}
+    return {"topic": topic, "text": sections[topic][:6000]}
 
 
 @public("first save to a new absolute .blend filename and prepare VLJ_Scenery")

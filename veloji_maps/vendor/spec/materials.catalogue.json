@@ -3,6 +3,39 @@
   "materials": [
     {
       "fallback": "mat.plain@1",
+      "key": "mat.baked@1",
+      "minApp": "0.42",
+      "params": {},
+      "preview": "VLJ_Baked@1",
+      "textures": {
+        "photo": {
+          "colour": "srgb",
+          "maxSize": 8192,
+          "required": true
+        },
+        "shadow": {
+          "colour": "srgb",
+          "maxSize": 4096,
+          "required": true
+        }
+      }
+    },
+    {
+      "fallback": "mat.plain@1",
+      "key": "mat.billboard@1",
+      "minApp": "0.42",
+      "params": {},
+      "preview": "VLJ_Billboard@1",
+      "textures": {
+        "photo": {
+          "colour": "srgb",
+          "maxSize": 2048,
+          "required": true
+        }
+      }
+    },
+    {
+      "fallback": "mat.plain@1",
       "key": "mat.building@1",
       "minApp": "0.40",
       "params": {},
@@ -84,6 +117,20 @@
       },
       "preview": "VLJ_Plain@1",
       "textures": {}
+    },
+    {
+      "fallback": "mat.plain@1",
+      "key": "mat.repeat@1",
+      "minApp": "0.42",
+      "params": {},
+      "preview": "VLJ_Repeat@1",
+      "textures": {
+        "photo": {
+          "colour": "srgb",
+          "maxSize": 8192,
+          "required": true
+        }
+      }
     },
     {
       "fallback": "mat.plain@1",

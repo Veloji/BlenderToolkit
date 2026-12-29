@@ -5,6 +5,7 @@ from pathlib import Path
 
 import numpy as np
 
+from velojimaps import limits
 from velojimaps.visual.gzipstrict import load_catalogue
 from velojimaps_visual import VisualError, splat
 
@@ -48,7 +49,7 @@ def ground_for(value, stretch):
     wanted = _intervals(stretch, value.lap_mm)
     names = []
     for mesh in value.meshes:
-        if not mesh["ground"]:
+        if mesh.get("lodFromMm", 0) or not mesh["ground"]:
             continue
         own = mesh["needMm"] or [[0, value.lap_mm]]
         if any(max(a, c) < min(b, d) for r in own for a, b in _intervals(r, value.lap_mm) for c, d in wanted):
@@ -125,6 +126,37 @@ def material_fields(material, catalogue, where, *, require_images=True):
     return entry
 
 
+def check_mesh_lods(objects):
+    """Levels replace a full group. Every material in it needs geometry at every distance."""
+    groups = {}
+    for obj in objects:
+        start = obj.get("lodFromMm", 0)
+        if type(start) is not int or not 0 <= start <= limits.LENGTH_MAX_MM:
+            raise VisualError("index_lod_order", f"{obj['name']}: set an integer mesh LOD distance in mm, zero for base")
+        if start:
+            group = obj["group"]
+            if not isinstance(group, str) or not group or not obj["slots"]:
+                raise VisualError("index_lod_order", f"{obj['name']}: provide a group and faces for this mesh LOD")
+            groups.setdefault(group, {}).setdefault(start, set()).update(s["material"] for s in obj["slots"])
+    if not groups:
+        return
+    bases = {}
+    for obj in objects:
+        if not obj.get("lodFromMm", 0) and obj["group"] in groups:
+            draws = bases.setdefault(obj["group"], {})
+            for slot in obj["slots"]:
+                draws.setdefault(slot["material"], []).append(obj["drawMm"])
+    for group, levels in groups.items():
+        if len(levels) > 3 or not bases.get(group):
+            raise VisualError("index_lod_order", f"{group}: provide base geometry and up to three alternate levels")
+        for start, names in levels.items():
+            if names != bases[group].keys():
+                raise VisualError("material_param", f"{group}: at {start} mm use exactly the base materials")
+        for draws in bases[group].values():
+            if None not in draws and (any(type(d) is not int for d in draws) or max(levels) >= max(draws)):
+                raise VisualError("index_lod_order", f"{group}: keep every mesh LOD below the base draw distance")
+
+
 def check(value, *, check_hashes=False, file_digests=None):
     issues = []
     seen = set()
@@ -150,6 +182,10 @@ def check(value, *, check_hashes=False, file_digests=None):
             issue = _check_file(level, f"{block['name']} level {index + 1}", counts, hashes)
             if issue:
                 issues.append(issue)
+    try:
+        check_mesh_lods(value.meshes)
+    except VisualError as exc:
+        issues.append(refusal(exc.code, "mesh LOD", exc.detail))
     for mesh in value.meshes:
         for slot in mesh["slots"]:
             sizes = np.asarray(slot["faceSizes"])

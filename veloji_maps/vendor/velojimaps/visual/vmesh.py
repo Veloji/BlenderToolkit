@@ -91,3 +91,18 @@ def read(raw):
         raise Refused("mesh_index", "an index not below the vertex count")
     return Mesh(vertices=nv, flags=flags, bounds=(tuple(lo), tuple(hi)), positions=positions, normals=normals,
                 tangents=tangents, uv0=uv0, uv1=uv1, uv2=uv2, colours=colours, indices=indices)
+
+
+def check_shadow_uv(decoded, name):
+    """UV0 may tile. The baked shadow must have a separate, bounded UV1 on every part."""
+    if decoded.uv1 is None or any(x < 0 or x > 1 for x in decoded.uv1):
+        raise Refused("mesh_value", f"{name}: mat.baked@1 requires UV1 within 0..1 on every part")
+
+
+def check_billboard(decoded, name):
+    """UV1 is a signed horizontal offset in metres, not normalized texture coordinates."""
+    if decoded.uv1 is None or decoded.colours is None:
+        raise Refused("mesh_value", f"{name}: mat.billboard@1 requires UV1 and RGBA on every part")
+    offsets = iter(decoded.uv1)
+    if any(east * east + north * north > 16.0 ** 2 for east, north in zip(offsets, offsets)):
+        raise Refused("mesh_value", f"{name}: billboard offsets must be at most 16 m long")

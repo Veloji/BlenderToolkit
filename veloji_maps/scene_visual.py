@@ -1,4 +1,5 @@
 """Read the Blender scenery conventions into the writer's in-memory value."""
+from contextlib import contextmanager
 import math
 import os
 from pathlib import Path
@@ -13,7 +14,16 @@ from . import scene
 from .scene import has_visual, linked_path
 
 FOLIAGE = "mat.foliage@1"
+BILLBOARD = "mat.billboard@1"      # shown as Fixed Leaves: this add-on never writes leaves that turn toward the rider
+CUTOUTS = (FOLIAGE, BILLBOARD)
+PAINTED = {"mat.far@1", "mat.building@1"}      # drawn in the mesh's own colour attribute "Color"
+STAND_IN = {"mat.road@1": (0.05, 0.05, 0.055), "mat.concrete@1": (0.33, 0.32, 0.30)}      # linear, preview only: the app draws its own
 CUTOFF = 0.30
+LEAF_GAIN = 1.25                   # the app multiplies photo x vertex colour by this
+LEAF_NEUTRAL = 204                 # the vertex byte that leaves the photo unchanged: 204 / 255 x 1.25 = 1
+REPEAT = "mat.repeat@1"
+BAKED = "mat.baked@1"
+SHADOW_UV = "VLJ_Shadow"
 
 
 def existing_mask(mat):
@@ -57,6 +67,17 @@ def foliage_problem(image, cap):
     if image.depth not in (32, 64, 128):
         return "texture_colour", "use an RGBA file with a separate alpha channel, such as a transparent PNG"
     return None
+
+
+def some(names, size=90):
+    """The first names, about `size` bytes of them, and how many others there are: for a message of bounded length."""
+    shown = list(names[:1])
+    for name in names[1:]:
+        if len(", ".join([*shown, name]).encode("utf-8")) > size:
+            break
+        shown.append(name)
+    rest = len(names) - len(shown)
+    return ", ".join(shown) + (f" and {rest} more" if rest else "")
 
 
 def _objects(collection):
@@ -122,6 +143,29 @@ def _array(items, prop, width=1, dtype=np.float32):
     return data.reshape(-1, width) if width > 1 else data
 
 
+@contextmanager
+def _stored_colours(image):
+    """Blender multiplies a 16-bit picture's colour by its Straight alpha: black where the alpha is 0. Channel Packed
+    reads the colours as the file stores them. Changing the setting reloads the file, so leave alone edited pictures
+    and those whose file is away: Blender would drop the only copy."""
+    mode = image.alpha_mode
+    switch = (mode == "STRAIGHT" and image.source == "FILE" and not image.is_dirty and image.is_float
+              and os.path.isfile(bpy.path.abspath(image.filepath, library=image.library)))
+    if switch:
+        image.alpha_mode = "CHANNEL_PACKED"
+    try:
+        yield
+    finally:
+        if switch:
+            image.alpha_mode = mode
+
+
+def interpretation(image):
+    """How a linked file becomes pixels, for the build cache and the receipt of the last build. Raise the number when
+    image_pixels reads files in another way: 2 keeps the colours of 16-bit pictures under alpha 0."""
+    return [image.colorspace_settings.name, image.alpha_mode, 2]
+
+
 def image_pixels(image, *, release=True):
     """Decode a linked image as top-row-first RGBA8. Limit temporary colour-conversion arrays to a strip."""
     from velojimaps_visual import VisualError
@@ -131,7 +175,8 @@ def image_pixels(image, *, release=True):
     # Blender 5.3 exposes byte-backed PNG pixels in their file encoding, including sRGB-tagged PNGs.
     linear_to_srgb = image.is_float and image.colorspace_settings.name == "sRGB"
     rgba = np.empty((height, width, 4), dtype=np.float32)
-    image.pixels.foreach_get(rgba.reshape(-1))
+    with _stored_colours(image):
+        image.pixels.foreach_get(rgba.reshape(-1))
     if release and image.source == "FILE" and not image.is_dirty:
         image.buffers_free()
     out = np.empty((height, width, 4), dtype=np.uint8)
@@ -162,14 +207,14 @@ def _cached_image_files(value, name, uses, tools, cache, prepared, cutouts):
         raise source.VisualError("image_packed", "unpack the image and link its file")
     path = value.textures[name]["path"]
     file_sha = None
-    interpretation = [image.colorspace_settings.name, image.alpha_mode]
+    settled = interpretation(image)
     interpretations = cache.data.setdefault("imageSettings", {})
     if path and not image.is_dirty:
         file_sha = value.textures[name].get("sourceHash")
         if not file_sha:
             with path.open("rb") as file:
                 file_sha = hashlib.file_digest(file, "sha256").hexdigest()
-    pixel_sha = cache.memo.get(file_sha) if file_sha and interpretations.get(file_sha) == interpretation else None
+    pixel_sha = cache.memo.get(file_sha) if file_sha and interpretations.get(file_sha) == settled else None
     with open(texture.PIN_FILE, "rb") as pin:
         encoder_sha = json.load(pin)["binaries"][texture.platform_word()]["sha256"]
     pixels = None
@@ -189,7 +234,7 @@ def _cached_image_files(value, name, uses, tools, cache, prepared, cutouts):
                     if hashlib.file_digest(file, "sha256").hexdigest() != file_sha:
                         raise OSError("the linked image changed while decoding")
                 cache.memo[file_sha] = pixel_sha
-                interpretations[file_sha] = interpretation
+                interpretations[file_sha] = settled
             recipe = cache_tools.key("texture", "ktx2astc@1", settings, [pixel_sha])
             item = cache.lookup(recipe)
         if item is None:
@@ -216,7 +261,7 @@ def encoded_textures(value, tools=None, *, cache=None, prepared=False):
         for slot, image_name in mat["textures"].items():
             rule = entry["textures"][slot]
             uses.setdefault(image_name, set()).add((rule["colour"], rule["maxSize"], False))
-            if entry["key"] == FOLIAGE:
+            if entry["key"] in CUTOUTS:
                 # Finer ASTC blocks for thin silhouettes. A shared ground
                 # image keeps its own encoder settings and cache entry.
                 problem = foliage_problem(bpy.data.images[image_name], rule["maxSize"])
@@ -248,11 +293,76 @@ def _image(image, value, issues):
     return image.name
 
 
+def _coverage(group, inputs):
+    """The app's fixed test: equality passes, and there is no translucent range."""
+    mask = group.interface.new_socket(name="Alpha", in_out="INPUT", socket_type="NodeSocketFloat")
+    mask.default_value = 1
+    discard = group.nodes.new("ShaderNodeMath")
+    discard.operation = "LESS_THAN"
+    discard.inputs[1].default_value = CUTOFF
+    discard.label = "Discard below 0.30"
+    coverage = group.nodes.new("ShaderNodeMath")
+    coverage.operation = "SUBTRACT"
+    coverage.inputs[0].default_value = 1
+    group.links.new(inputs.outputs["Alpha"], discard.inputs[0])
+    group.links.new(discard.outputs[0], coverage.inputs[1])
+    inputs.location, discard.location, coverage.location = (-660, 0), (-460, -200), (-260, -200)
+    return coverage.outputs[0]
+
+
+def _leaves_group(group):
+    """Photo x vertex colour x 1.25 as the app draws it, without Blender's lights."""
+    link, nodes = group.links.new, group.nodes
+    inputs, output = nodes.new("NodeGroupInput"), nodes.new("NodeGroupOutput")
+    for name, kind, default in (("Colour", "Color", (0.8, 0.8, 0.8, 1)), ("Light", "Color", (0.8, 0.8, 0.8, 1)),
+                                ("Light Alpha", "Float", 1)):
+        socket = group.interface.new_socket(name=name, in_out="INPUT", socket_type="NodeSocket" + kind)
+        socket.default_value = default
+    group.interface.new_socket(name="Surface", in_out="OUTPUT", socket_type="NodeSocketShader")
+    coverage = _coverage(group, inputs)
+    # No colour attribute reads as zero in all four channels: the photo stays unchanged there, as in the export.
+    total = nodes.new("ShaderNodeVectorMath")
+    total.operation = "DOT_PRODUCT"
+    total.inputs[1].default_value = (1, 1, 1)
+    alpha = nodes.new("ShaderNodeMath")
+    alpha.operation = "ADD"
+    unpainted = nodes.new("ShaderNodeMath")
+    unpainted.operation = "LESS_THAN"
+    unpainted.inputs[1].default_value = 0.5 / 255
+    light = nodes.new("ShaderNodeMixRGB")
+    light.inputs[2].default_value = (LEAF_NEUTRAL / 255,) * 3 + (1,)
+    lit = nodes.new("ShaderNodeMixRGB")
+    lit.blend_type = "MULTIPLY"
+    lit.inputs[0].default_value = 1
+    emission, clear, surface = (nodes.new(kind) for kind in
+                                ("ShaderNodeEmission", "ShaderNodeBsdfTransparent", "ShaderNodeMixShader"))
+    emission.inputs["Strength"].default_value = LEAF_GAIN
+    link(inputs.outputs["Light"], total.inputs[0])
+    link(total.outputs["Value"], alpha.inputs[0])
+    link(inputs.outputs["Light Alpha"], alpha.inputs[1])
+    link(alpha.outputs[0], unpainted.inputs[0])
+    link(unpainted.outputs[0], light.inputs[0])
+    link(inputs.outputs["Light"], light.inputs[1])
+    link(inputs.outputs["Colour"], lit.inputs[1])
+    link(light.outputs[0], lit.inputs[2])
+    link(lit.outputs[0], emission.inputs["Color"])
+    link(coverage, surface.inputs[0])
+    link(clear.outputs[0], surface.inputs[1])
+    link(emission.outputs[0], surface.inputs[2])
+    link(surface.outputs[0], output.inputs["Surface"])
+    for column, node in enumerate((total, alpha, unpainted, light, lit, emission, surface, output)):
+        node.location = (-460 + 200 * column, 200)
+    clear.location = (540, 0)
+    return group
+
+
 def _preview_group(entry):
     name = entry["preview"]
     group = bpy.data.node_groups.get(name)
     if group:
         return group
+    if entry["key"] == BILLBOARD:
+        return _leaves_group(bpy.data.node_groups.new(name, "ShaderNodeTree"))
     group = bpy.data.node_groups.new(name, "ShaderNodeTree")
     inputs = group.nodes.new("NodeGroupInput")
     output = group.nodes.new("NodeGroupOutput")
@@ -262,26 +372,39 @@ def _preview_group(entry):
     rough = group.interface.new_socket(name="Roughness", in_out="INPUT", socket_type="NodeSocketFloat")
     rough.min_value, rough.max_value, rough.default_value = 0, 1, 1
     group.interface.new_socket(name="Surface", in_out="OUTPUT", socket_type="NodeSocketShader")
-    group.links.new(inputs.outputs["Colour"], bsdf.inputs["Base Color"])
+    base = inputs.outputs["Colour"]
+    if entry["key"] == BAKED:
+        shadow = group.interface.new_socket(name="Shadow", in_out="INPUT", socket_type="NodeSocketColor")
+        shadow.default_value = (1, 1, 1, 1)
+        multiply = group.nodes.new("ShaderNodeMixRGB")
+        multiply.blend_type = "MULTIPLY"
+        multiply.inputs[0].default_value = 1
+        group.links.new(base, multiply.inputs[1])
+        group.links.new(inputs.outputs["Shadow"], multiply.inputs[2])
+        base = multiply.outputs[0]
+        inputs.location, multiply.location, output.location = (-500, 0), (-250, 0), (320, 0)
+    group.links.new(base, bsdf.inputs["Base Color"])
     group.links.new(inputs.outputs["Roughness"], bsdf.inputs["Roughness"])
     if entry["key"] == FOLIAGE:
-        # Match the app's fixed test exactly. Equality passes, and there is no translucent range.
-        mask = group.interface.new_socket(name="Alpha", in_out="INPUT", socket_type="NodeSocketFloat")
-        mask.default_value = 1
-        discard = group.nodes.new("ShaderNodeMath")
-        discard.operation = "LESS_THAN"
-        discard.inputs[1].default_value = CUTOFF
-        discard.label = "Discard below 0.30"
-        coverage = group.nodes.new("ShaderNodeMath")
-        coverage.operation = "SUBTRACT"
-        coverage.inputs[0].default_value = 1
-        group.links.new(inputs.outputs["Alpha"], discard.inputs[0])
-        group.links.new(discard.outputs[0], coverage.inputs[1])
-        group.links.new(coverage.outputs[0], bsdf.inputs["Alpha"])
-        inputs.location, discard.location, coverage.location = (-660, 0), (-460, -200), (-260, -200)
+        group.links.new(_coverage(group, inputs), bsdf.inputs["Alpha"])
         output.location = (320, 0)
     group.links.new(bsdf.outputs["BSDF"], output.inputs["Surface"])
     return group
+
+
+def _white_leaves(mat):
+    """The objects whose faces of this material are pure white in Color, as Map Selected Walls painted them before
+    0.7.0. On Fixed Leaves that is a quarter brighter than the photo."""
+    found = []
+    for obj in _objects("VLJ_Scenery"):
+        slots = [i for i, slot in enumerate(obj.material_slots) if slot.material == mat]
+        light = obj.data.color_attributes.get("Color") if slots and obj.type == "MESH" else None
+        if light and light.domain == "CORNER":
+            faces = np.isin(_array(obj.data.polygons, "material_index", dtype=np.int32), slots)
+            corners = np.repeat(faces, _array(obj.data.polygons, "loop_total", dtype=np.int32))
+            if corners.any() and np.all(_array(light.data, "color", 4)[corners] == 1):
+                found.append(obj.name)
+    return found
 
 
 def set_material(name, key, params):
@@ -297,7 +420,7 @@ def set_material(name, key, params):
         return {"ok": False, "error": exc.code, "fix": exc.detail}
     mat.use_nodes = True
     tree = mat.node_tree
-    detected = existing_mask(mat) if key == FOLIAGE else None
+    detected = existing_mask(mat) if key in CUTOUTS else None
     preview = next((node for node in tree.nodes if node.type == "GROUP" and node.name == "Veloji Preview"), None)
     if preview is None:
         preview = tree.nodes.new("ShaderNodeGroup")
@@ -308,13 +431,14 @@ def set_material(name, key, params):
             if link.from_node.type == "TEX_IMAGE" and link.from_node.label.startswith("veloji:"):
                 tree.links.remove(link)
     preview.node_tree = _preview_group(entry)
-    if key == FOLIAGE:
+    if key in CUTOUTS:
         mat.use_backface_culling = False
         mat.use_transparency_overlap = True
         mat.surface_render_method = "DITHERED"
     params = {} if params is None else params
     if "Colour" in preview.inputs:
-        preview.inputs["Colour"].default_value = [v / 1e6 for v in params.get("colour", [800000] * 3 + [1000000])]
+        flat = (*STAND_IN[key], 1) if key in STAND_IN else [v / 1e6 for v in params.get("colour", [800000] * 3 + [1000000])]
+        preview.inputs["Colour"].default_value = flat
     if "Roughness" in preview.inputs:
         preview.inputs["Roughness"].default_value = params.get("roughness", 1000000) / 1e6
     slots = entry["textures"]
@@ -333,11 +457,44 @@ def set_material(name, key, params):
             destination = preview.inputs.get("Colour")
         if destination is not None:
             tree.links.new(node.outputs["Color"], destination)
-        if key == FOLIAGE and preview.inputs.get("Alpha"):
+        if key in (REPEAT, BAKED):
+            if slot == "photo":
+                node.extension = "REPEAT"
+            else:
+                node.extension = "EXTEND"
+                node.location.y = preview.location.y - 340
+                uv = tree.nodes.get("Veloji Shadow UV")
+                if not uv or uv.type != "UVMAP":
+                    uv = tree.nodes.new("ShaderNodeUVMap")
+                    uv.name = "Veloji Shadow UV"
+                    uv.uv_map = SHADOW_UV
+                    uv.location = (node.location.x - 250, node.location.y)
+                tree.links.new(uv.outputs["UV"], node.inputs["Vector"])
+        if key in CUTOUTS and preview.inputs.get("Alpha"):
             if not node.image and detected:
                 node.image = detected
             node.extension = "EXTEND"
             tree.links.new(node.outputs["Alpha"], preview.inputs["Alpha"])
+    light = tree.nodes.get("Veloji Light")
+    if key == BILLBOARD:
+        if not light or light.type != "VERTEX_COLOR":
+            light = tree.nodes.new("ShaderNodeVertexColor")
+            light.name = "Veloji Light"
+            light.location = (preview.location.x - 350, preview.location.y - 340)
+        light.layer_name = "Color"
+        tree.links.new(light.outputs["Color"], preview.inputs["Light"])
+        tree.links.new(light.outputs["Alpha"], preview.inputs["Light Alpha"])
+    elif light and light.type == "VERTEX_COLOR":
+        tree.nodes.remove(light)
+    painted = tree.nodes.get("Veloji Colour")
+    if key in PAINTED:
+        if not preview.inputs["Colour"].links:      # an author's own link stays
+            painted = painted or tree.nodes.new("ShaderNodeVertexColor")
+            painted.name, painted.layer_name = "Veloji Colour", "Color"
+            painted.location = (preview.location.x - 350, preview.location.y)
+            tree.links.new(painted.outputs["Color"], preview.inputs["Colour"])
+    elif painted and painted.type == "VERTEX_COLOR":
+        tree.nodes.remove(painted)
     output = next((n for n in tree.nodes if n.type == "OUTPUT_MATERIAL" and n.is_active_output), None)
     if output is None:
         output = tree.nodes.new("ShaderNodeOutputMaterial")
@@ -345,7 +502,14 @@ def set_material(name, key, params):
         tree.links.new(preview.outputs["Surface"], output.inputs["Surface"])
     mat["veloji_material"] = key
     mat["veloji_params"] = params
-    return {"ok": True, "material": mat.name, "key": key}
+    result = {"ok": True, "material": mat.name, "key": key}
+    white = _white_leaves(mat) if key == BILLBOARD else None
+    if white:
+        result["notices"] = [{"code": "leaves_white", "message":
+                              f"Color is white on these leaves of {some(white)}: a quarter brighter than the photo. "
+                              "Map Selected Walls painted them before 0.7.0. If you did not paint them, set Color to "
+                              "0.8 or to zero in all four channels there."}]
+    return result
 
 
 def _material(mat, value, issues):
@@ -356,16 +520,21 @@ def _material(mat, value, issues):
         key = _key(mat, "material", None)
         textures = {}
         if mat.node_tree:
-            if key == FOLIAGE:
+            if key in CUTOUTS:
                 from velojimaps.visual.gzipstrict import load_catalogue
-                cap = load_catalogue()[FOLIAGE]["textures"]["photo"]["maxSize"]
+                cap = load_catalogue()[key]["textures"]["photo"]["maxSize"]
                 photos = [n for n in mat.node_tree.nodes if n.type == "TEX_IMAGE" and n.label == "veloji:photo"]
                 if len(photos) > 1:
                     issues.append(source.refusal("material_param", mat.name, "keep one veloji:photo node"))
             for node in mat.node_tree.nodes:
                 if node.type == "TEX_IMAGE" and node.label.startswith("veloji:") and node.image:
                     slot = node.label[7:]
-                    if key == FOLIAGE and slot == "photo":
+                    if key in (REPEAT, BAKED):
+                        if slot in textures:
+                            issues.append(source.refusal("material_param", mat.name, f"keep one veloji:{slot} node"))
+                        if node.image.colorspace_settings.name != "sRGB" or node.image.source != "FILE":
+                            issues.append(source.refusal("texture_colour", node.image.name, "link a static sRGB file"))
+                    if key in CUTOUTS and slot == "photo":
                         problem = foliage_problem(node.image, cap)
                         if problem:
                             issues.append(source.refusal(problem[0], node.image.name, problem[1]))
@@ -471,8 +640,39 @@ def _triangulated_faces(mesh, sizes, indices):
     return new_sizes, indices[order], corners
 
 
+def _fix_leaves(slot):
+    """The app turns a leaf toward the rider by its UV1 offset. Zeros keep it as modelled, whatever other UV maps the
+    mesh has. Colour is required: corners nobody painted, all four channels zero, leave the photo unchanged."""
+    count = len(slot["corners"])
+    slot.pop("uv2", None)
+    slot["uv1"] = np.zeros((count, 2), dtype=np.float32)
+    colours = slot.get("colours")
+    if colours is None:
+        colours = np.zeros((count, 4), dtype=np.uint8)
+    colours[~colours.any(axis=1)] = LEAF_NEUTRAL
+    colours[:, 3] = 255
+    slot["colours"] = colours
+    # The writer gives a vertex the light of its first corner. Corners that differ get a vertex each.
+    corners = slot["corners"].astype(np.int64)
+    light = np.ascontiguousarray(colours).view("<u4")[:, 0]
+    _, first, inverse = np.unique(corners << 32 | light, return_index=True, return_inverse=True)
+    if len(first) > len(np.unique(corners)):
+        slot["positions"] = slot["positions"][corners[first]]
+        slot["corners"] = inverse.ravel().astype(np.int32)
+
+
+def shadow_uv_problem(mesh, index):
+    """What the faces of material slot `index` lack to show baked shadows, or None."""
+    if len(mesh.uv_layers) < 2:
+        return "add unique UV1 for baked shadows"
+    uv = _array(mesh.uv_layers[1].uv, "vector", 2)
+    used = np.repeat(_array(mesh.polygons, "material_index", dtype=np.int32) == index,
+                     _array(mesh.polygons, "loop_total", dtype=np.int32))
+    return None if np.all((uv[used] >= 0) & (uv[used] <= 1)) else "keep UV1 within 0..1"
+
+
 def read_mesh(obj, value, issues, payload=False, *, tangents=True):
-    _unknown(obj, {"name", "group", "ground", "draw_mm", "need_mm"}, issues)
+    _unknown(obj, {"name", "group", "ground", "draw_mm", "need_mm", "shadow_cast", "lod_from_mm"}, issues)
     evaluated = obj.evaluated_get(bpy.context.evaluated_depsgraph_get())
     mesh = evaluated.data
     sizes = _array(mesh.polygons, "loop_total", dtype=np.int32)
@@ -499,17 +699,92 @@ def read_mesh(obj, value, issues, payload=False, *, tangents=True):
         name = _material(material, value, issues)
         if material is None:
             issues.append(source.refusal("material_unknown", obj.name, "assign a catalogue material to each face"))
-        elif value.materials[name]["key"] == FOLIAGE and not mesh.uv_layers:
-            issues.append(source.refusal("material_param", obj.name, "add a UV map for the foliage photo (UV0)"))
+        elif value.materials[name]["key"] in CUTOUTS and not mesh.uv_layers:
+            issues.append(source.refusal("material_param", obj.name, "add a UV map for the cutout photo (UV0)"))
+        elif value.materials[name]["key"] in (REPEAT, BAKED):
+            if not mesh.uv_layers:
+                issues.append(source.refusal("material_param", obj.name, "add UV0 for the repeating photo"))
+            elif value.materials[name]["key"] == BAKED:
+                problem = shadow_uv_problem(mesh, index)
+                if problem:
+                    issues.append(source.refusal("material_param", obj.name, problem))
         selection = indices == index
         slot = {"material": name, "faceSizes": sizes[selection]}
         if payload:
             mask = np.repeat(selection, sizes)
             slot.update(positions=positions, **{key: arr[mask] for key, arr in rows.items()})
+            if material is not None and value.materials[name]["key"] == BILLBOARD:
+                _fix_leaves(slot)
         slots.append(slot)
-    return {"name": _key(obj, "name", obj.name), "object": obj.name, "group": _key(obj, "group", obj.name),
-            "ground": _key(obj, "ground", False), "matrix": np.array(evaluated.matrix_world, dtype=np.float64),
-            "needMm": _key(obj, "need_mm", []), "drawMm": _key(obj, "draw_mm", None), "slots": slots}
+    row = {"name": _key(obj, "name", obj.name), "object": obj.name, "group": _key(obj, "group", obj.name),
+           "ground": _key(obj, "ground", False), "matrix": np.array(evaluated.matrix_world, dtype=np.float64),
+           "needMm": _key(obj, "need_mm", []), "drawMm": _key(obj, "draw_mm", None), "slots": slots}
+    # Preserve the fingerprint of projects authored before manual LODs.
+    if "veloji_lod_from_mm" in obj:
+        row["lodFromMm"] = _key(obj, "lod_from_mm", 0)
+    return row
+
+
+def set_mesh_lod(base, alternate, from_m, apply):
+    """Review or assign an existing mesh without changing either object's geometry or visibility."""
+    from velojimaps import limits
+    from velojimaps_visual import VisualError
+
+    if (type(apply) is not bool or type(from_m) not in (int, float)
+            or not 0 <= from_m <= limits.LENGTH_MAX_MM / 1000):
+        return source.refusal("invalid_argument", "mesh LOD", "pass a distance in metres and a boolean apply")
+    mm = round(from_m * 1000)
+    if abs(mm - from_m * 1000) > 1e-6:
+        return source.refusal("index_lod_order", "mesh LOD", "use whole millimetres, or zero to clear")
+    objects = {o.name: o for o in _objects("VLJ_Scenery") if o.type == "MESH"}
+    if (not isinstance(base, str) or not isinstance(alternate, str)
+            or base == alternate or base not in objects or alternate not in objects):
+        return source.refusal("invalid_argument", "mesh LOD", "name two different meshes in VLJ_Scenery")
+    near, far = objects[base], objects[alternate]
+    if (bpy.context.scene.get("veloji_quest_archive") is not None
+            or any(not obj.is_editable or obj.mode != "OBJECT" for obj in (near, far))):
+        return source.refusal("invalid_argument", alternate, "use editable meshes in Object Mode outside an archive")
+    group = near.get("veloji_group", base)
+    if near.get("veloji_lod_from_mm", 0) or not isinstance(group, str) or not group:
+        return source.refusal("index_lod_order", base, "choose a base mesh with a valid group")
+    previous = far.get("veloji_group", alternate)
+    linked = far.get("veloji_lod_from_mm", 0)
+    if (linked and previous != group) or (not linked and not mm):
+        return source.refusal("index_lod_order", alternate, "use the matching base to edit or detach a level")
+    if previous != group and any(o != far and o.get("veloji_group", o.name) == previous for o in objects.values()):
+        return source.refusal("index_lod_order", alternate, "choose a separate alternate outside other mesh groups")
+    if not mm and any(o != far and o.get("veloji_group", o.name) == alternate for o in objects.values()):
+        return source.refusal("id_duplicate", alternate, "give the alternate a unique object name before detaching")
+
+    members = [o for o in objects.values() if o != far and o.get("veloji_group", o.name) == group]
+    if mm:
+        if any(o.get("veloji_lod_from_mm", 0) == mm for o in members):
+            return source.refusal("index_lod_order", alternate, "use a distinct distance for each alternate")
+        names = [o.get("veloji_name", o.name) for o in members]
+        if far.get("veloji_name", alternate) in names:
+            return source.refusal("id_duplicate", alternate, "give the alternate a unique veloji_name")
+        value, issues = source.Scenery(0, False), []
+        rows = [read_mesh(obj, value, issues) for obj in members + [far]]
+        for issue in issues:
+            if "error" in issue:
+                return issue
+        rows[-1].update(group=group, lodFromMm=mm)
+        try:
+            source.check_mesh_lods(rows)
+        except VisualError as exc:
+            return source.refusal(exc.code, alternate, exc.detail)
+
+    if apply:
+        if mm:
+            near["veloji_group"] = far["veloji_group"] = group
+            far["veloji_lod_from_mm"] = mm
+        else:
+            del far["veloji_lod_from_mm"]
+            if "veloji_group" in far:
+                del far["veloji_group"]
+    return dict(applied=apply, base=base, alternate=alternate, group=group, fromMm=mm,
+                baseObjects=[o.name for o in members if not o.get("veloji_lod_from_mm", 0)],
+                effect="Replace the full group at this distance." if mm else "Export as a separate ordinary mesh.")
 
 
 def read(doc, *, payload=False, mesh_key=None):
@@ -555,7 +830,7 @@ def issues_for(doc, *, check_hashes=False):
     # Inspect alpha only on explicit validation, once per image. Do not copy
     # pixels on every panel redraw or put them in the project fingerprint.
     if not any("error" in i for i in findings):
-        photos = {m["textures"]["photo"] for m in value.materials.values() if m["key"] == FOLIAGE}
+        photos = {m["textures"]["photo"] for m in value.materials.values() if m["key"] in CUTOUTS}
         for name in sorted(photos):
             image = bpy.data.images[name]
             pixels = np.empty(image.size[0] * image.size[1] * 4, dtype=np.float32)

@@ -312,7 +312,34 @@ def build(route, blocks=(), meshes=(), sky=None, hidden_road=(), streaming=None,
         files = _files_of(m.get("files"), "vmesh@1", what)
         written = {"files": [keep(f) for f in files], "id": m["id"],
                    "placement": _check_placement(m.get("placement"), what)}
+        if "drawMm" in m:
+            written["drawMm"] = _length(m["drawMm"], 1, f"{what}: drawMm")
+        if "lods" in m:
+            levels = m["lods"]
+            if not isinstance(levels, (list, tuple)) or not 1 <= len(levels) <= 3:
+                raise VisualError("index_schema", f"{what}: 1 to 3 alternate meshes")
+            written["lods"] = []
+            previous = 0
+            for level in levels:
+                if not isinstance(level, dict) or set(level) != {"fromMm", "files"} or not _is_int(level["fromMm"]):
+                    raise VisualError("index_schema", f"{what}: each alternate needs integer fromMm and files")
+                start = level["fromMm"]
+                if not previous < start <= LENGTH_MAX_MM or start >= written.get("drawMm", LENGTH_MAX_MM + 1):
+                    raise VisualError("index_lod_order", f"{what}: increasing positive fromMm below drawMm")
+                parts = _files_of(level["files"], "vmesh@1", what)
+                written["lods"].append({"fromMm": start, "files": [keep(f) for f in parts]})
+                files.extend(parts)  # Material checks and startup bytes cover every resident part.
+                previous = start
         material, named = _material(m.get("material") or {}, cat, what)
+        if material["key"] in ("mat.baked@1", "mat.billboard@1"):
+            from velojimaps.visual import vmesh
+            from velojimaps.visual.gzipstrict import Refused
+            check = vmesh.check_shadow_uv if material["key"] == "mat.baked@1" else vmesh.check_billboard
+            for part in files:
+                try:
+                    check(vmesh.read(part.raw), what)
+                except Refused as exc:
+                    raise VisualError(exc.code, exc.detail) from exc
         written["material"] = material
         for f in named:
             keep(f)
@@ -320,8 +347,6 @@ def build(route, blocks=(), meshes=(), sky=None, hidden_road=(), streaming=None,
         start_files.update(f.sha256 for f in named)
         if m.get("needMm"):
             written["needMm"] = _check_stretches(m["needMm"], lap, what)
-        if "drawMm" in m:
-            written["drawMm"] = _length(m["drawMm"], 1, f"{what}: drawMm")
         if m.get("collision", False) is not False:
             raise VisualError("index_schema", f"{what}: collision is false")
         written_meshes.append(written)
