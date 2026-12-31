@@ -6,6 +6,8 @@ from pathlib import Path
 import bpy
 import numpy as np
 
+from velojimaps_visual import pack2
+
 from . import scene_visual as sv
 from .scene_visual import BAKED, REPEAT
 
@@ -342,7 +344,7 @@ def prepare(object_name, *, apply, bake=False, casters=None, sun_direction=None,
     if not bake and mat["veloji_material"] == BAKED:
         return _failure("surface_receiver", "Baked already repeats UV0. Keep the existing shadow.")
     key = BAKED if bake else REPEAT
-    result = dict(ok=True, applied=False, object=obj.name, key=key, extraTriangles=0, minApp="0.42")
+    result = dict(ok=True, applied=False, object=obj.name, key=key, extraTriangles=0, minApp=pack2.MIN_APP)
     if mat["veloji_material"] == GROUND:
         result["review"] = "Use tileable dry land only. Ground alpha water and atlas clamping are lost."
     levels = _plan_levels(obj, objects, bake)

@@ -5,11 +5,11 @@ own python.exe as a plain interpreter. No author installs or runs them; any othe
 the format description alone (R160). Every function is pure: the same inputs give the same bytes. Nothing here knows
 who the author of a map is (R114).
 
-Modules (S3.4.2): gz (the gzip profile and the 3 % rule), splat (vspl@1), mesh (vmesh@1), texture (ktx2astc@1),
-index (vscn@1). The made-up scenery generator is in synth/.
+Modules (S3.4.2): gz (the gzip profile and the 3 % rule), splat (vspl@1), mesh (vmesh@1), lean (how fine its numbers
+are), pack2 and unpack2 (vmesh@2), texture (ktx2astc@1), index (vscn@1). The made-up scenery generator is in synth/.
 """
 
-__version__ = "1.0.0"
+__version__ = "1.1.0"
 
 
 class VisualError(ValueError):

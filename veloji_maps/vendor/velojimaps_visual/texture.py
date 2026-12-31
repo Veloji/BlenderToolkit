@@ -84,6 +84,13 @@ def mip_chain(rgba):
     return levels
 
 
+def level_within(rgba, side):
+    """The first level of an RGBA8 image with no side over `side`."""
+    while max(rgba.shape[:2]) > side:
+        rgba = _half(rgba)
+    return np.ascontiguousarray(rgba)
+
+
 # --- void-extent blocks ---
 
 def void_extent_block(rgba8):
@@ -306,7 +313,8 @@ def authored_file(pixels, colour_space, *, sky=False, block=6, max_size=None, to
             if max(w, h) > limit:
                 fix = f"resize the source image to at most {limit} pixels per side and preserve its aspect ratio"
             else:
-                fix = "reduce the source image dimensions to fit the 32 MiB raw and 16 MiB stored limits"
+                fix = ("reduce the source image dimensions, or choose a lighter detail for the picture, to fit the "
+                       "32 MiB raw and 16 MiB stored limits")
             raise VisualError(exc.code, fix) from exc
         if exc.code != "texture_encoder_missing":
             raise

@@ -16,7 +16,7 @@ MAP_KEYS = ("veloji_schema", "veloji_map_id", "veloji_based_on", "veloji_source_
             "veloji_credits", "veloji_derived_from", "veloji_kept_json", "veloji_scenery")
 SCENE_KEYS = ("veloji_scene_id", "veloji_no_pictures")
 ROUTE_KEYS = ("veloji_widths_mode", "veloji_half_width_mm", "veloji_pavement_mm", "veloji_look",
-              "veloji_distance_model", "veloji_route_sha256", "veloji_hidden_road_mm")
+              "veloji_distance_model", "veloji_route_sha256", "veloji_smoothed_sha256", "veloji_hidden_road_mm")
 MARKER_KEYS = ("veloji_type", "veloji_id", "veloji_at_mm", "veloji_name", "veloji_from_mm", "veloji_to_mm")
 INT_KEYS = ("veloji_east_mm", "veloji_north_mm", "veloji_up_mm")
 WIDTH_KEYS = ("veloji_left_mm", "veloji_right_mm")

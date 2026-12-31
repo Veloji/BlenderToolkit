@@ -8,7 +8,7 @@
   mode "reader" is an app's that reads visual parts (section 8a): those are skipped and named in `skipped`
   (`index:<JSON Pointer>`, `file:<first 12 hex>`, `material:<mesh id>`), and what refers to them is left out.
 - read_file(entry, stored): one listed file's bytes against its entry (size_blob, hash_blob: the same codes as a
-  pack's blobs), its codec (gzipstrict) and its format's reader (vspl, vmesh, ktx2).
+  pack's blobs), its codec (gzipstrict) and its format's reader (vspl, vmesh, vmesh2, ktx2).
 - check_version(index_raw, stored, route, catalogue): the index, then every file it lists in `files` order, then
   section 5.5's checks across them: index_route_length, stretch_order, texture_colour, texture_too_large,
   index_budget_mismatch, scenery_too_heavy. The first refusal decides.
@@ -21,7 +21,7 @@ Standard library only; it also runs on Python 3.12.
 import math
 
 from velojimaps import canonjson, hashing, limits
-from velojimaps.visual import gzipstrict, ktx2, placement, vmesh, vspl
+from velojimaps.visual import gzipstrict, ktx2, placement, vmesh, vmesh2, vspl
 from velojimaps.visual.gzipstrict import LIMITS_FILE, Refused, load_catalogue, load_limits  # noqa: F401
 
 FORMAT = "vscn@1"
@@ -30,7 +30,9 @@ FILES_MAX = limits.SCENERY_INDEX_FILES_MAX
 BLOCKS_MAX = limits.SPLAT_BLOCKS_MAX
 LODS_MAX = limits.SPLAT_LODS_MAX
 LENGTH_MAX = limits.LENGTH_MAX_MM
-PLATFORMS = {"vspl@1": ["android", "win64"], "vmesh@1": ["android", "win64"], "ktx2astc@1": ["android"]}
+PLATFORMS = {"vspl@1": ["android", "win64"], "vmesh@1": ["android", "win64"], "vmesh@2": ["android", "win64"],
+             "ktx2astc@1": ["android"]}
+MESH_FORMATS = ("vmesh@1", "vmesh@2")
 CODECS = gzipstrict.CODECS
 STREAMING_DEFAULTS = {"aheadMm": 600_000, "behindMm": 150_000, "nearMm": 40_000}
 SEEN_STEP_MM = 10_000
@@ -261,24 +263,24 @@ class _Reader:
     def references(self, doc, listed, all_names):
         used = set()
 
-        def ref(name, fmt, what):
+        def ref(name, what, *formats):
             if name not in all_names:
                 raise Refused("index_references", f"{what} names {name}, which is not listed")
             used.add(name)
-            if name in listed and listed[name]["format"] != fmt:
-                raise Refused("index_references", f"{what} names a {listed[name]['format']} file, not {fmt}")
+            if name in listed and listed[name]["format"] not in formats:
+                raise Refused("index_references", f"{what} names a {listed[name]['format']} file, not {' or '.join(formats)}")
             return name in listed
 
         for b in doc.get("splatBlocks", []):
             kept_lods = []
             for lod in b["lods"]:
-                ok = [ref(n, "vspl@1", f"block {b['id']}") for n in lod["files"]]
+                ok = [ref(n, f"block {b['id']}", "vspl@1") for n in lod["files"]]
                 if all(ok):
                     kept_lods.append(lod)
             b["lods"] = kept_lods
         for m in doc.get("meshes", []):
             base_count = len(m["files"])
-            m["files"] = [n for n in m["files"] if ref(n, "vmesh@1", f"mesh {m['id']}")]
+            m["files"] = [n for n in m["files"] if ref(n, f"mesh {m['id']}", *MESH_FORMATS)]
             if "lods" in m:
                 kept = []
                 previous = 0
@@ -288,7 +290,7 @@ class _Reader:
                         raise Refused("index_lod_order", f"mesh {m['id']}")
                     previous = start
                     # Visit all references, even after an unsupported part in reader mode.
-                    ok = [ref(n, "vmesh@1", f"mesh {m['id']}") for n in level["files"]]
+                    ok = [ref(n, f"mesh {m['id']}", *MESH_FORMATS) for n in level["files"]]
                     if len(m["files"]) == base_count and all(ok):
                         kept.append(level)
                 if kept:
@@ -296,8 +298,8 @@ class _Reader:
                 else:
                     del m["lods"]
             m["material"]["textures"] = {slot: n for slot, n in m["material"]["textures"].items()
-                                         if ref(n, "ktx2astc@1", f"mesh {m['id']}")}
-        if "sky" in doc and not ref(doc["sky"]["file"], "ktx2astc@1", "the sky"):
+                                         if ref(n, f"mesh {m['id']}", "ktx2astc@1")}
+        if "sky" in doc and not ref(doc["sky"]["file"], "the sky", "ktx2astc@1"):
             del doc["sky"]
         if used != all_names:
             raise Refused("index_references", f"{len(all_names - used)} listed files no part names")
@@ -399,8 +401,9 @@ def read_index(raw, catalogue=None, mode="checker"):
 
 # --- one listed file ---
 
-def read_file(entry, stored, cap=None):
-    """A listed file's bytes checked against its entry, decoded and read by its format's reader."""
+def read_file(entry, stored, cap=None, unpack=vmesh2.unpack):
+    """A listed file's bytes checked against its entry, decoded and read by its format's reader. unpack: another reader
+    of vmesh@2 with the same bytes and codes, for a caller that has a faster one."""
     if len(stored) != entry["size"]:
         raise Refused("size_blob", f"{entry['sha256']}: {len(stored)} bytes, not {entry['size']}")
     if hashing.blob_id(stored) != entry["sha256"]:
@@ -408,8 +411,8 @@ def read_file(entry, stored, cap=None):
     raw = gzipstrict.decode(stored, entry["codec"], entry["rawSize"])
     if entry["format"] == "vspl@1":
         return vspl.read(raw, cap)
-    if entry["format"] == "vmesh@1":
-        return vmesh.read(raw)
+    if entry["format"] in MESH_FORMATS:
+        return vmesh.read(unpack(raw) if entry["format"] == "vmesh@2" else raw)
     return ktx2.read(raw)
 
 
@@ -567,17 +570,17 @@ def budget(doc, files, route, step_mm=None):
             "startBytes": sum(listed[n]["size"] for n in start),
             "textureBytes": sum(f["rawSize"] for f in doc["files"] if f["format"] == "ktx2astc@1"),
             "totalBytes": sum(f["size"] for f in doc["files"]),
-            "vertices": sum(files[f["sha256"]].vertices for f in doc["files"] if f["format"] == "vmesh@1")}
+            "vertices": sum(files[f["sha256"]].vertices for f in doc["files"] if f["format"] in MESH_FORMATS)}
 
 
 # --- a version ---
 
-def check_version(index_raw, stored, route, catalogue=None, mode="checker", resident_cap=None):
+def check_version(index_raw, stored, route, catalogue=None, mode="checker", resident_cap=None, unpack=vmesh2.unpack):
     """The index and every file it lists, then section 5.5's checks across them (see the module docstring).
     stored: the stored bytes of each listed file, by name. Returns (Index, the files read by name)."""
     cat = load_catalogue() if catalogue is None else catalogue
     index = read_index(index_raw, cat, mode)
-    return _check_files(index, stored.get, route, cat, mode, resident_cap)
+    return _check_files(index, stored.get, route, cat, mode, resident_cap, unpack=unpack)
 
 
 def _summary(entry, decoded, finest):
@@ -585,7 +588,7 @@ def _summary(entry, decoded, finest):
     from types import SimpleNamespace
     if entry["format"] == "vspl@1":
         return SimpleNamespace(count=decoded.count, positions=decoded.positions if finest else None)
-    if entry["format"] == "vmesh@1":
+    if entry["format"] in MESH_FORMATS:
         return SimpleNamespace(vertices=decoded.vertices, triangles=len(decoded.indices) // 3)
     return SimpleNamespace(width=decoded.width, height=decoded.height, srgb=decoded.srgb,
                            texture_levels=len(decoded.levels))
@@ -603,7 +606,7 @@ def _mesh_requirements(doc, cat):
     return required
 
 
-def _check_files(index, fetch, route, cat, mode, resident_cap, counts_only=False):
+def _check_files(index, fetch, route, cat, mode, resident_cap, counts_only=False, unpack=vmesh2.unpack):
     doc = index.document
     finest = [b["lods"][0]["files"] for b in doc.get("splatBlocks", [])] if counts_only else []
     multipart = {name for parts in finest if len(parts) > 1 for name in parts}
@@ -617,7 +620,7 @@ def _check_files(index, fetch, route, cat, mode, resident_cap, counts_only=False
         if stored is None:
             raise Refused("hash_blob", f"{name} is not there")
         entry = index.listed[name]
-        decoded = read_file(entry, stored)
+        decoded = read_file(entry, stored, unpack=unpack)
         for validate in required.get(name, {}).values():
             validate(decoded, name)
         # A complete finest level needs only its quantiles. Preserve coordinates
@@ -712,7 +715,8 @@ def _index_bytes(files, entry, mode, platform):
     return gzipstrict.decode(stored, entry["codec"], raw_size)
 
 
-def read_scenery(files, mode="checker", catalogue=None, platform="android", resident_cap=None, *, counts_only=False):
+def read_scenery(files, mode="checker", catalogue=None, platform="android", resident_cap=None, *, counts_only=False,
+                 unpack=vmesh2.unpack):
     """The scenery layer of a version held as {relative path: bytes} (manifest.json and blobs/sha256/<2>/<64>).
 
     mode "checker" (the checker's and the store's): the manifest's scenery layer names a listed blob (else
@@ -743,7 +747,7 @@ def read_scenery(files, mode="checker", catalogue=None, platform="android", resi
         raw = _index_bytes(files, entry, mode, platform)
         index = read_index(raw, cat, "checker")
         return _check_files(index, lambda name: _blob(files, name), _route_of(files, True), cat,
-                            "checker", resident_cap, counts_only)
+                            "checker", resident_cap, counts_only, unpack)
     try:
         raw = _index_bytes(files, entry, mode, platform)
         index = read_index(raw, cat, "reader")
@@ -759,7 +763,7 @@ def read_scenery(files, mode="checker", catalogue=None, platform="android", resi
         try:
             if data is None:
                 raise Refused("hash_blob", "not there")
-            decoded = read_file(e, data)
+            decoded = read_file(e, data, unpack=unpack)
             for validate in required.get(listed, {}).values():
                 validate(decoded, listed)
             del decoded

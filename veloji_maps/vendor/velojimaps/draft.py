@@ -10,7 +10,7 @@ build(files, map_id=None, revision=None): a source held in memory ({name: bytes}
     rules.build's, untouched. Returns {"ok", "files", "mapId", "revision", "manifestSha256", "gameplayHash",
     "routeId", "issues", "warnings"}.
 check(files): the one rule table's issues of a version (rules.check_version; a draft loads as it is) and the comfort
-    warnings of its route (analysis.analyse: steep, sharp turn, U-turn, overlap, spike).
+    warnings of its route (analysis.analyse: steep, sharp turn, kink, step in the ride width, U-turn, overlap, spike).
 new_shaping_id(): a new random lowercase ULID, only for the GPX shaper's start id when no map id is given; never a map
     id of the store.
 """
@@ -54,7 +54,8 @@ def warnings_of(files):
     if read.outcome.result != "load":
         return []
     p = read.profile
-    return plain(analysis.analyse(list(zip(p.east, p.north, p.up)), p.closed_loop).issues)
+    widths = None if p.widths is None else list(zip(*p.widths))
+    return plain(analysis.analyse(list(zip(p.east, p.north, p.up)), p.closed_loop, widths).issues)
 
 
 def build(files, map_id=None, revision=None):

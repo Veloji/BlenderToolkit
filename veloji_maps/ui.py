@@ -66,7 +66,7 @@ def _launch(operator, action):
 def classes():
     import bpy
 
-    from . import api
+    from . import api, scene
 
     class VELOJI_OT_test_on_quest(bpy.types.Operator):
         """Send the saved project's current build to Quest over USB"""
@@ -125,6 +125,7 @@ def classes():
 
         target: bpy.props.StringProperty(options={"HIDDEN"})
         summary: bpy.props.StringProperty(options={"HIDDEN"})
+        changed = 0
         kind: bpy.props.EnumProperty(name="Style", items=[(k, k.title(), "") for k in KINDS])
         seed: bpy.props.FloatProperty(name="Variation", default=.5, min=0., max=1.)
         colour: bpy.props.FloatVectorProperty(name="Wall colour", subtype="COLOR", size=4,
@@ -151,6 +152,7 @@ def classes():
 
         target: bpy.props.StringProperty(options={"HIDDEN"})
         summary: bpy.props.StringProperty(options={"HIDDEN"})
+        changed = 0
 
         def prepare(self, apply):
             return api.repeat_ground(self.target, apply=apply)
@@ -202,6 +204,69 @@ def classes():
             self.report({"INFO"}, result["effect"])
             return {"FINISHED"}
 
+    class _RouteTool:
+        """Shows what a change of the whole route would do, and makes it on OK."""
+        summary: bpy.props.StringProperty(options={"HIDDEN"})
+        changed = 0
+
+        @classmethod
+        def poll(cls, context):
+            return scene.route_object() is not None and context.scene.get("veloji_quest_archive") is None
+
+        def invoke(self, context, event):
+            result = self.change(False)
+            if not result["ok"]:
+                self.report({"ERROR"}, result["fix"])
+                return {"CANCELLED"}
+            self.summary = self.describe(result)
+            return context.window_manager.invoke_props_dialog(self, width=420)
+
+        def execute(self, context):
+            result = self.change(True)
+            if not result["ok"]:
+                self.report({"ERROR"}, result["fix"])
+                return {"CANCELLED"}
+            self.report({"INFO"}, self.describe(result) if result["applied"] else "Nothing to change")
+            return {"FINISHED"}
+
+    class VELOJI_OT_smooth_route(_RouteTool, bpy.types.Operator):
+        """Take the kinks out of the riding line, which jolt a rider at the edge of the road"""
+        bl_idname = "veloji.smooth_route"
+        bl_label = "Smooth Riding Line"
+
+        def change(self, apply):
+            return api.smooth_route(apply=apply)
+
+        def describe(self, result):
+            metres = result["kinksLengthM"]
+            self.changed = result["segmentsChanged"]
+            return f"Kinks on {metres['before']} → {metres['after']} m • Moves the line by up to {result['largestShiftM']:.2f} m"
+
+        def draw(self, context):
+            self.layout.label(text=self.summary)
+            if self.changed:
+                self.layout.label(text=f"New leaderboards for timed segments: {self.changed}", icon="INFO")
+
+    class VELOJI_OT_fit_ride_widths(_RouteTool, bpy.types.Operator):
+        """Set the ride widths to the drawn road: the selected meshes, or those with the road material"""
+        bl_idname = "veloji.fit_ride_widths"
+        bl_label = "Fit Ride Widths to Road"
+
+        margin_m: bpy.props.FloatProperty(name="Margin inside the asphalt (m)", default=.35, min=0., max=5.)
+
+        def change(self, apply):
+            road = [o.name for o in bpy.context.selected_objects if o.type == "MESH"]
+            return api.fit_ride_widths(objects=road or None, margin_m=self.margin_m, apply=apply)
+
+        def describe(self, result):
+            ride = result.get("fittedM", result["rideM"])
+            widths = ["{left:.2f} m left, {right:.2f} m right".format(**pair) for pair in (result["asphaltM"], ride)]
+            return f"Asphalt {widths[0]} • Ride now {widths[1]}"
+
+        def draw(self, context):
+            self.layout.label(text=self.summary)
+            self.layout.prop(self, "margin_m")
+
     class VELOJI_PT_maps(bpy.types.Panel):
         bl_label = "Veloji Maps"
         bl_idname = "VELOJI_PT_maps"
@@ -217,6 +282,11 @@ def classes():
                 return
             col.label(text=f"Add-on {st['addon']}, Blender {st['blender']}")
             col.label(text="A map is open" if st.get("hasMap") else "No map in this file")
+            ride = self.layout.box()
+            ride.label(text="Riding line")
+            ride.operator_context = "INVOKE_DEFAULT"
+            ride.operator("veloji.smooth_route")
+            ride.operator("veloji.fit_ride_widths")
             tools = self.layout.box()
             tools.label(text="Scenery  •  Object Mode")
             actions = tools.column(align=True)
@@ -246,6 +316,7 @@ def classes():
             _feedback(box.column(align=True), result, max(22, int(context.region.width / 8) - 5))
 
     from velojimaps.visual.gzipstrict import load_catalogue
+    from velojimaps_visual import pack2
     from . import scene_visual
     catalogue = load_catalogue()
     foliage, cutouts = scene_visual.FOLIAGE, scene_visual.CUTOUTS
@@ -255,8 +326,7 @@ def classes():
              scene_visual.REPEAT: ("Repeating Photo", "A tiling photo on the first UV map"),
              scene_visual.BAKED: ("Baked Shadows", "A tiling photo on the first UV map and a shadow picture on the "
                                   "second, made by v.bake_shadows()")}
-    choices = [(key, names[key][0], f"{names[key][1]}. Needs app {entry['minApp']} or later") if key in names
-               else (key, key, "") for key, entry in catalogue.items()]
+    choices = [(key, *names.get(key, (key, ""))) for key in catalogue]
     title = {key: name for key, name, _ in choices}
 
     def material_help(layout, key):
@@ -269,8 +339,7 @@ def classes():
             col.label(text=f"UV0 • sRGB RGBA • Up to {cap} × {cap}")
         if key == scene_visual.BILLBOARD:
             col.label(text="Not lit by the app • Light in Color, 0.8 = photo")
-        older = "solid faces" if key in cutouts else "a plain colour"
-        col.label(text=f"{catalogue[key]['minApp']}+ • Older apps show {older}", icon="INFO")
+        col.label(text=f"Riders need app {pack2.MIN_APP}+ • Older apps show no meshes", icon="INFO")
 
     class VELOJI_OT_set_material(bpy.types.Operator):
         bl_idname = "veloji.set_material"
@@ -320,6 +389,42 @@ def classes():
                     else bpy.props.IntProperty(**options))
             VELOJI_OT_set_material.__annotations__[name] = prop
 
+    class VELOJI_OT_set_picture_detail(bpy.types.Operator):
+        bl_idname = "veloji.set_picture_detail"
+        bl_label = "Set Picture Detail"
+        bl_options = {"REGISTER", "UNDO"}
+
+        image: bpy.props.StringProperty()
+        detail: bpy.props.EnumProperty(name="Detail", items=[
+            ("fine", "Fine", "Twice the size of Normal, for a photo that riders pass closely"),
+            ("normal", "Normal", "Right for almost every photo"),
+            ("light", "Light", "About half the size of Normal, for a photo that riders only see from afar")])
+
+        def execute(self, context):
+            result = api.set_picture_detail(self.image, self.detail)
+            if not result["ok"]:
+                self.report({"ERROR"}, result["fix"])
+                return {"CANCELLED"}
+            return {"FINISHED"}
+
+    class VELOJI_OT_set_picture_size(bpy.types.Operator):
+        bl_idname = "veloji.set_picture_size"
+        bl_label = "Set Largest Side"
+        bl_options = {"REGISTER", "UNDO"}
+
+        image: bpy.props.StringProperty()
+        side: bpy.props.EnumProperty(name="Largest Side", items=[
+            ("WHOLE", "Whole", "Every pixel of the picture"),
+            *((str(side), str(side), f"At most {side} pixels a side. The picture's own file stays as it is")
+              for side in reversed(scene_visual.SIDES))])
+
+        def execute(self, context):
+            result = api.set_picture_size(self.image, None if self.side == "WHOLE" else int(self.side))
+            if not result["ok"]:
+                self.report({"ERROR"}, result["fix"])
+                return {"CANCELLED"}
+            return {"FINISHED"}
+
     class VELOJI_PT_material(bpy.types.Panel):
         bl_label = "Veloji Material"
         bl_idname = "VELOJI_PT_material"
@@ -355,6 +460,12 @@ def classes():
                         col = self.layout.column()
                         col.label(text=node.label[7:].title())
                         col.template_ID(node, "image", open="image.open")
+                        if key in scene_visual.PHOTOS and node.label == "veloji:photo" and node.image:
+                            detail = node.image.get(scene_visual.DETAIL_KEY, "normal")
+                            col.operator_menu_enum("veloji.set_picture_detail", "detail",
+                                                   text=f"Detail: {str(detail).title()}").image = node.image.name
+                            col.operator_menu_enum("veloji.set_picture_size", "side", text="Largest Side: {}".format(
+                                node.image.get(scene_visual.SIDE_KEY, "Whole"))).image = node.image.name
                         if key == scene_visual.BAKED and node.label == "veloji:shadow" and not node.image:
                             col.label(text="Made by v.bake_shadows()")
                         if key in cutouts and node.label == "veloji:photo":
@@ -369,4 +480,6 @@ def classes():
                                     col.label(text=problem[1], icon="ERROR")
 
     return [VELOJI_OT_test_on_quest, VELOJI_OT_benchmark, VELOJI_OT_prepare_facades,
-            VELOJI_OT_repeat_ground, VELOJI_OT_set_mesh_lod, VELOJI_PT_maps, VELOJI_OT_set_material, VELOJI_PT_material]
+            VELOJI_OT_repeat_ground, VELOJI_OT_set_mesh_lod, VELOJI_OT_smooth_route, VELOJI_OT_fit_ride_widths,
+            VELOJI_PT_maps, VELOJI_OT_set_material, VELOJI_OT_set_picture_detail, VELOJI_OT_set_picture_size,
+            VELOJI_PT_material]

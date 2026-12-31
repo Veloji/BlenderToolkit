@@ -2,15 +2,24 @@
 
 Create an editable cycling route with 3D scenery in Blender. Add landmarks, adjust the course and timed segments, then build a map that Veloji can check and load. The project stays on your computer.
 
-**[Download Veloji Maps 0.7.0 for Windows x64](https://github.com/Veloji/BlenderToolkit/releases/tag/v0.7.0)** · [Guide for AI assistants](veloji_maps/guide.md) · [Connect to Veloji MCP](https://mcp.veloji.com/docs)
+**[Download Veloji Maps 0.8.0 for Windows x64](https://github.com/Veloji/BlenderToolkit/releases/tag/v0.8.0)** · [Guide for AI assistants](veloji_maps/guide.md) · [Connect to Veloji MCP](https://mcp.veloji.com/docs)
 
 This release targets Blender 5.3 on Windows x64 with SSE4.1. The add-on works offline. A local AI assistant can use it through a Blender bridge or a background Blender process. Use [the Creator Kit](https://mcp.veloji.com/docs/format) directly if you prefer to create a route without Blender.
 
 How scenery should look and what it may cost is in [the scenery guide](https://mcp.veloji.com/docs/scenery/start.md). Read it before you model. The pages here say how to use the add-on.
 
+## New in 0.8.0: a road that rides well, and lighter maps
+
+- **The edge of the road.** A rider pressed against the edge turns as the route's line does. `v.smooth_route()` takes the kinks out of the line and `v.fit_ride_widths()` fits the ride to the asphalt you drew. A check now names every kink and every step in the width. [Guide](veloji_maps/road.md)
+- **Meshes take about half the room**, by themselves. Riders see the same scenery.
+- **`v.size_report()`** says what a build weighs and what fills it. **`v.picture_plan(target_mb=500)`** proposes which pictures can be lighter for a map of that size, going by how near riders come to them.
+- **Two marks per picture**, saved in your .blend: its detail and its largest side. [Guide](veloji_maps/download-size.md)
+
+**Every map with meshes that you build with 0.8.0 needs Veloji 0.44 or later.** An older app shows the road without these meshes. Maps published before stay as they are.
+
 ## The ten materials
 
-Choose a material in **Material Properties → Veloji Material**. [The table](veloji_maps/materials.md) says what each one needs. New in 0.7.0:
+Choose a material in **Material Properties → Veloji Material**. [The table](veloji_maps/materials.md) says what each one needs. Three of them:
 
 | In Blender | Key | For |
 | --- | --- | --- |
@@ -20,9 +29,9 @@ Choose a material in **Material Properties → Veloji Material**. [The table](ve
 
 **Alpha Cutout** (`mat.foliage@1`) is still there for leaves, needles and other thin shapes that the app should light. Give the mesh a first UV map (UV0) and link one sRGB RGBA image at **Photo**, a straight-alpha PNG up to 2048 × 2048 pixels. Material Preview shows both sides and hides pixels below 0.30 alpha.
 
-**Mesh levels** are new too: a lighter mesh that you made takes over far away. [Read when to use them](veloji_maps/mesh-lods.md), because riders see a change near the road.
+**Mesh levels** let a lighter mesh that you made take over far away. [Read when to use them](veloji_maps/mesh-lods.md), because riders see a change near the road.
 
-**Check the riders' app before you share a map.** The three new materials and mesh levels need Veloji 0.42 or later, Alpha Cutout needs 0.41. An older app draws a plain surface in place of a material it does not know, so leaves become solid cards, and it leaves out the whole scenery of a map with mesh levels. Installing the add-on does not update the game.
+**Check the riders' app before you share a map.** They need Veloji 0.44 or later for any map with meshes from this add-on. Installing the add-on does not update the game.
 
 ## Install
 
@@ -30,11 +39,11 @@ Use Python 3.11 or newer. Python 3.13 is the tested Windows version. Open [Veloj
 
 Use Python 3.13 and OpenSSL or Git for Windows. Choose one of the following options in a fresh directory. The installer refuses to overwrite a previous installation.
 
-- `python -I -B setup_veloji.py VelojiTools` downloads, verifies and unpacks Creator Kit 1.7.0.
-- Add `--scenery` to also download and verify Veloji Maps 0.7.0. In Blender 5.3 choose **Edit → Preferences → Get Extensions → menu → Install from Disk** and select the verified extension ZIP intact.
+- `python -I -B setup_veloji.py VelojiTools` downloads, verifies and unpacks Creator Kit 1.8.0.
+- Add `--scenery` to also download and verify Veloji Maps 0.8.0. In Blender 5.3 choose **Edit → Preferences → Get Extensions → menu → Install from Disk** and select the verified extension ZIP intact.
 - For a fresh test instead, use `python -I -B setup_veloji.py VelojiTest --blender "C:/Program Files/Blender Foundation/Blender 5.3/blender.exe"`. This installs the extension in a new local profile. Keep the two printed environment variables active for each Blender invocation. Leave out `--factory-startup` so Blender loads the extension.
 
-GitHub's source archives omit the texture encoder. Use the signed Windows x64 ZIP to install the extension. SHA-256 `66dda52070b3556aec4362c511bddecc3b8b300525ca9a8bf74dafb619527811`.
+GitHub's source archives omit the texture encoder. Use the signed Windows x64 ZIP to install the extension. SHA-256 `6a8f3af86359ec36a4ae87ea6d8c656c72e23b38ffb99897fd8db3c881704823`.
 
 ## Make an editable route
 
@@ -78,7 +87,7 @@ Remap after resizing. Material Preview shows the tint. Check procedural details 
 
 ## Ground textures and offline Repeat
 
-For a photo that tiles use **Repeating Photo** or **Baked Shadows**. This section is for riders with an app before 0.42.
+For a photo that tiles use **Repeating Photo** or **Baked Shadows**. Use this section for tiles with a water mask.
 
 The game clamps `mat.ground@1` UV0 to 0..1. Its alpha carries the water mask. Use zero for dry
 ground and one for water. Extend edge pixels into gutters between atlas islands so reduced mip
@@ -104,7 +113,7 @@ its aspect ratio. A 4096 × 2048 source becomes 2048 × 1024. Keep a smaller ori
 size. Never upscale. Use 1K or less for secondary surfaces. Reserve 4K for exceptional detail
 that stays visible on the ride and fits the budget.
 
-Prepare the linked file at the chosen dimensions. The add-on preserves its size. At ASTC 6×6
+Prepare the linked file at the chosen dimensions, or mark the picture's largest side in the Veloji Material panel: your file stays as it is. At ASTC 6×6
 a square 2K image with all mip levels takes about 2.4 MiB of compressed texture data. A 4K image
 takes about 9.5 MiB. Check the combined cost of surfaces visible together.
 

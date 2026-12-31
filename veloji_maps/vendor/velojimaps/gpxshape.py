@@ -37,7 +37,7 @@ import re
 from decimal import ROUND_FLOOR, Decimal, localcontext
 from xml.parsers import expat
 
-from velojimaps import canonjson, distance, hashing, numtext, pin, safefs, tmfloat, utm
+from velojimaps import canonjson, distance, hashing, numtext, pin, ridingline, safefs, tmfloat, utm
 from velojimaps.canonjson import Raw
 from velojimaps.limits import (CREATOR_LENGTH_MAX_MM, CREATOR_LENGTH_MIN_MM, CREATOR_POINTS_MAX, FRAME_EASTING_MAX_MM,
                                FRAME_EASTING_MIN_MM, FRAME_NORTHING_MAX_MM, FRAME_NORTHING_MIN_MM, GPX_ELE_MAX_MM,
@@ -50,7 +50,8 @@ from velojimaps.limits import (CREATOR_LENGTH_MAX_MM, CREATOR_LENGTH_MIN_MM, CRE
                                SHAPE_SPACING_MAX_MM, SHAPE_SPACING_MIN_MM, SHAPE_SPACING_STEP_MM, SHAPE_TURN_DEGREES)
 
 SHAPER_NAME = "veloji-gpx-shaper"
-SHAPER_VERSION = "1.3.0"            # 1.3.0 (A11): the line resampled from a place of its own, the start gate its
+SHAPER_VERSION = "1.4.0"            # 1.4.0: the line smoothed over 3 m, not its heights alone.
+                                    # 1.3.0 (A11): the line resampled from a place of its own, the start gate its
                                     # nearest point. 1.2.0 (wave 4): the owner's road look. 1.1.0 (step A10): the
                                     # start gate where the creator puts it, the turned loop, 400 m
 
@@ -515,8 +516,10 @@ def _smooth(height, spacing_mm):
 def _shaped_points(track, along, length, heights, spacing_mm, origin_east, origin_north):
     """Steps 5 and 6 of design 6.4 from the track's first point: resample every `spacing` (raised in 0.5 m steps to
     fit 20,000 points; RouteConverter's --keep-shape corners kept), smooth the heights over 10 m (M17; no terrain fill,
-    O37), whole millimetres from the frame's origin, points closer than 10 mm (3D) to the one before dropped, also at
-    the closing. Returns (points, where each lies along the track in metres, the spacing in mm)."""
+    O37), whole millimetres from the frame's origin, smooth the line over 3 m (ridingline.smooth), points closer than
+    10 mm (3D) to the one before dropped, also at the closing. The corners are kept first, so that no point ends more
+    than 0.5 m from the track. Returns (points, where each lies along the track in metres, the spacing in mm, how far
+    the smoothing moved the line at most in mm)."""
     east = [p[3] for p in track] + [track[0][3]]
     north = [p[4] for p in track] + [track[0][4]]
     height = heights + [heights[0]]
@@ -535,9 +538,10 @@ def _shaped_points(track, along, length, heights, spacing_mm, origin_east, origi
             raise Refused("route_too_many_points")
     xs, ys, zs, ts = _resample(east, north, height, polyline, corners, counts)
     zs = _smooth(zs, spacing)
+    line, shifts = ridingline.smooth([(round(x * 1000) - origin_east, round(y * 1000) - origin_north, round(z * 1000))
+                                      for x, y, z in zip(xs, ys, zs)])
     points, positions = [], []
-    for x, y, z, t in zip(xs, ys, zs, ts):
-        point = (round(x * 1000) - origin_east, round(y * 1000) - origin_north, round(z * 1000))
+    for point, t in zip(line, ts):
         if points:
             last = points[-1]
             de, dn, du = point[0] - last[0], point[1] - last[1], point[2] - last[2]
@@ -553,7 +557,7 @@ def _shaped_points(track, along, length, heights, spacing_mm, origin_east, origi
         positions.pop()
     if len(points) < 3:
         raise Refused("gpx_too_few_points")
-    return points, positions, spacing
+    return points, positions, spacing, max(shifts)
 
 
 def anchor_of(track):
@@ -661,7 +665,7 @@ class ShapeResult:
 
 # No start distance: with a moved start it would say where the recording began on the turned loop (amendment 1).
 SHAPING_KEYS = ("gpxSha256", "shaper", "track", "pointsRead", "pointsUsed", "endsApartM", "trimmedM", "privacyM",
-                "spacingM", "elevationSmoothingM", "elevationFilledM", "points")
+                "spacingM", "elevationSmoothingM", "elevationFilledM", "lineShiftM", "points")
 
 
 def check_arguments(map_id, name, spacing_mm, privacy_mm, min_route_length_mm=CREATOR_LENGTH_MIN_MM, start_mm=0):
@@ -799,9 +803,10 @@ def _shape(data, map_id, name, spacing_mm, privacy_mm, min_length_mm, start_mm, 
     line_track, line_heights = track[anchor:] + track[:anchor], heights[anchor:] + heights[:anchor]
     line_along = _cumulative(line_track)
     line_length = line_along[-1] + _length(line_track[-1], line_track[0])
-    line, positions, spacing = _shaped_points(line_track, line_along, line_length, line_heights, spacing_mm,
-                                              origin_east, origin_north)
+    line, positions, spacing, shift_mm = _shaped_points(line_track, line_along, line_length, line_heights, spacing_mm,
+                                                        origin_east, origin_north)
     shaping["spacingM"] = decimal_text(spacing, 3)
+    shaping["lineShiftM"] = decimal_text(shift_mm, 3)
 
     # The default start: the point of the line nearest to the recording's first kept point (amendment 1 section 2.3;
     # at most half the points' spacing from it). Its loop is the one a preview of the default start shows: its km marks

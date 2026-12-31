@@ -32,9 +32,7 @@ def fingerprint(scene, meshes, route, based, sources):
         image = bpy.data.images[name]
         if image.is_dirty or not settings["path"]:
             return None
-        if "sourceHash" not in settings:
-            with settings["path"].open("rb") as stream:
-                settings["sourceHash"] = hashlib.file_digest(stream, "sha256").hexdigest()
+        scene_visual.source_hash(settings)
         settings["interpretation"] = scene_visual.interpretation(image)
     # Compare the mesh bytes actually emitted. Blender can produce slightly different
     # floating-point normals for the same packed normal in two fresh processes.

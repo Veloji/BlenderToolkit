@@ -1,13 +1,15 @@
-"""The checks of a Route's ride (design_trackA 6.5): climb, grades, comfort, U-turns, overlap and height spikes, each
-bounded in time and memory, and the build report (report.json) that the compile job writes.
+"""The checks of a Route's ride (design_trackA 6.5): climb, grades, comfort, kinks, steps in the ride width, U-turns,
+overlap and height spikes, each bounded in time and memory, and the build report (report.json) that the compile job
+writes.
 
 The checks give warnings, never refusals; their numbers are starting values of the validation policy, which may only
 tighten for new builds (DOORS.md D16 b). They run on the source's points in whole millimetres, with the stations of
 the compiler's distance model (distance.dist_mm), so a km in a message is the km the game counts. Every decision is
-made in integers (the only roots are math.isqrt), so the report is the same on every platform. Each check stops after
-1,000 places (checks_capped); the U-turn and overlap checks also stop after a fixed number of comparisons. The overlap
-check puts the points into a 10 m grid and compares a point only with the later points of the 3 x 3 cells around it,
-never every pair.
+made in integers (the only roots are math.isqrt), so the report is the same on every platform; an angle in a message
+comes from tmfloat, the same bits everywhere too. Each check stops after 1,000 places (checks_capped); the U-turn and
+overlap checks also stop after a fixed number of comparisons. The overlap check puts the points into a 10 m grid and
+compares a point only with the later points of the 3 x 3 cells around it, never every pair. The kink check looks at
+one place every 2 m of the curve the game rides (ridingline.marks), so it does not depend on the points' spacing.
 
 The report holds codes, JSON Pointers and numbers only. The messages and fixes are map-service's catalogue (design
 6.5), never text from a file (M16).
@@ -16,13 +18,17 @@ The report holds codes, JSON Pointers and numbers only. The messages and fixes a
 import bisect
 import math
 
-from velojimaps import canonjson, distance, numtext
+from velojimaps import canonjson, compiler, distance, numtext, ridingline, tmfloat
 from velojimaps.canonjson import Num, Raw
 
 # Starting values of the validation policy (design 6.5).
 STEEP_PERCENT = 15
 STEEP_WINDOW_MM = 50_000
 SHARP_RADIUS_MM = 8_000
+KINK_TAN_E7 = 349_208                      # the tangent of 2 degrees, in ten millionths
+KINK_PLACE_PIECES = 5                      # kinks within 10 m, about a second's ride, are one place
+WIDTH_STEP_MM_PER_M = 100
+WIDTH_STEP_MIN_MM = 300
 UTURN_WINDOW_MM = 30_000
 OVERLAP_GAP_MM = 4_000
 OVERLAP_ALONG_MM = 50_000
@@ -33,7 +39,8 @@ PLACES_MAX = 1_000
 # shape reaches them; the check then stops with checks_capped.
 UTURN_COMPARISONS_MAX = 4_000_000
 OVERLAP_COMPARISONS_MAX = 8_000_000
-CHECKS = ("comfort_steep", "comfort_sharp_turn", "uturn", "self_overlap", "elevation_spike")
+CHECKS = ("comfort_steep", "comfort_sharp_turn", "comfort_kink", "width_step", "uturn", "self_overlap",
+          "elevation_spike")
 
 
 def round_div(numerator, denominator):
@@ -63,16 +70,17 @@ class _Places:
     """Runs of neighbouring points where a check fires, at most PLACES_MAX. Each run keeps its first and last
     (unrolled) index and its best point: (key, index, data), the largest key winning, the first on a tie. Two
     _Places of one check (comfort_steep's climbs and falls) share `started`, so the check lists at most PLACES_MAX
-    places in all (A9 review S8)."""
+    places in all (A9 review S8). Points up to `gap` apart are neighbours."""
 
-    def __init__(self, started=None):
+    def __init__(self, started=None, gap=1):
         self.runs = []
         self.capped = False
         self.started = [0] if started is None else started
+        self.gap = gap
 
     def add(self, index, key, data):
-        """Point `index` fires (indices come in increasing order). False once a 1,001st place would start."""
-        if self.runs and self.runs[-1][1] == index - 1:
+        """Point `index` fires (indices never go down). False once a 1,001st place would start."""
+        if self.runs and index - self.runs[-1][1] <= self.gap:
             run = self.runs[-1]
             run[1] = index
             if key > run[2][0]:
@@ -88,7 +96,7 @@ class _Places:
     def wrap(self, n):
         """On a loop, a run that ends at the last point and one that starts at point 0 are one place: it starts at
         the last run's first index minus n."""
-        if self.capped or len(self.runs) < 2 or self.runs[0][0] != 0 or self.runs[-1][1] != n - 1:
+        if self.capped or len(self.runs) < 2 or self.runs[0][0] + n - self.runs[-1][1] > self.gap:
             return
         last = self.runs.pop()
         first = self.runs[0]
@@ -115,8 +123,81 @@ class Analysis:
         self.length = 0
 
 
-def analyse(points, closed=True):
-    """Every check on points (east, north, up) in whole millimetres, as a valid source holds them."""
+def _turn(u, v):
+    """The turn from direction u to direction v as a complex number (real, imaginary) in whole numbers."""
+    return u[0] * v[0] + u[1] * v[1], u[0] * v[1] - u[1] * v[0]
+
+
+def _tenths_of_a_degree(turn):
+    """How far a turn is from straight on, 0 to 1800 tenths of a degree, half-even."""
+    real, imaginary = turn[0], abs(turn[1])
+    if imaginary == 0:
+        return 0 if real >= 0 else 1800
+    if real > imaginary:
+        return round(10 * tmfloat.DEGREES_PER_RADIAN * tmfloat.atan(imaginary / real))
+    return round(900 - 10 * tmfloat.DEGREES_PER_RADIAN * tmfloat.atan(real / imaginary))
+
+
+def kinks(points, closed):
+    """([(index of the point, tenths of a degree, pieces the place is long)], capped): where the turn from one 2 m
+    piece of the ridden curve to the next changes by more than 2 degrees. A rider held at the edge of the road follows
+    such a change within one or two frames. The point is the one nearest to the larger turn of the two."""
+    marks = ridingline.marks(points, closed)
+    around = marks[:1] if closed else []
+    pieces = [(q[0] - p[0], q[1] - p[1]) for (p, _), (q, _) in zip(marks, marks[1:] + around)]
+    turns = [_turn(u, v) for u, v in zip(pieces, pieces[1:] + (pieces[:1] if closed else []))]
+    places = _Places(gap=KINK_PLACE_PIECES)                  # its data: the mark that turns
+    for k, (before, after) in enumerate(zip(turns, turns[1:] + (turns[:1] if closed else []))):
+        change = _turn(before, after)
+        if change[0] > 0 and abs(change[1]) * 10 ** 7 <= KINK_TAN_E7 * change[0]:
+            continue
+        tenths = _tenths_of_a_degree(change)
+        turning = k + 1 if _tenths_of_a_degree(before) >= _tenths_of_a_degree(after) else k + 2
+        if not places.add(k, tenths, turning % len(marks)):
+            break
+    if closed:
+        places.wrap(len(turns))
+    return [(marks[mark][1], tenths, last - first + 1) for first, last, (tenths, _, mark) in places.runs], places.capped
+
+
+def _width_steps(widths, dist, length, closed):
+    """The places where one side's width changes by more than 10 cm a metre in one direction, by 0.30 m or more in
+    all: a rider held at the edge is turned aside there. Each place's data is (change, way), both in mm."""
+    n = len(widths)
+    segments = n if closed else n - 1
+
+    def way(first, last):
+        return dist[last % n] + length * (last // n) - dist[first % n] - length * (first // n)
+
+    found = []
+    for side in (0, 1):
+        slopes = []                            # 1 or -1 where the width grows or shrinks too fast, else 0
+        for k in range(segments):
+            change = widths[(k + 1) % n][side] - widths[k][side]
+            fast = abs(change) * 1000 > WIDTH_STEP_MM_PER_M * way(k, k + 1)
+            slopes.append((change > 0) - (change < 0) if fast else 0)
+        # A loop is read from a place where the slope changes, so that no step is cut at its seam
+        begin = next((k for k in range(segments) if closed and slopes[k] != slopes[k - 1]), 0)
+        first = begin
+        for k in range(begin + 1, begin + segments + 1):
+            if k < begin + segments and slopes[k % n] == slopes[first % n]:
+                continue
+            change = abs(widths[k % n][side] - widths[first % n][side])
+            if slopes[first % n] and change >= WIDTH_STEP_MIN_MM:
+                found.append((first % n, change, way(first, k)))
+            first = k
+    places = _Places()
+    for first, change, way in sorted(found):
+        if not places.add(first, change, (change, way)):
+            break
+    if closed:
+        places.wrap(n)
+    return places
+
+
+def analyse(points, closed=True, widths=None):
+    """Every check on points (east, north, up) in whole millimetres, as a valid source holds them. widths: (left,
+    right) mm of every point, None where the whole route has one width."""
     out = Analysis()
     n = len(points)
     dist, length = distance.dist_mm(points, closed)
@@ -130,11 +211,11 @@ def analyse(points, closed=True):
     def point(k):
         return points[k % n]
 
+    ways = [(b[0] - a[0], b[1] - a[1]) for a, b in zip(points, points[1:] + (points[:1] if closed else []))]
+
     # Horizontal length of each segment (the floor of the exact root), summed over the loop unrolled twice.
     run = [0]
-    for k in range(2 * segments if closed else segments):
-        a, b = point(k), point(k + 1)
-        de, dn = b[0] - a[0], b[1] - a[1]
+    for de, dn in ways * 2 if closed else ways:
         run.append(run[-1] + math.isqrt(de * de + dn * dn))
 
     # The climb: the sum of rises, the closing included (design 6.5).
@@ -212,21 +293,37 @@ def analyse(points, closed=True):
     if sharp.capped:
         capped.add("comfort_sharp_turn")
 
+    # comfort_kink: the change of the turn between neighbouring 2 m pieces of the curve the game rides.
+    turning, turning_capped = kinks(points, closed)
+    for index, tenths, _ in turning:
+        warnings.append((dist[index], make_issue("comfort_kink", "warning", "points", f"/rows/{index}",
+                                                 a=km(dist[index]), d=decimal_text(tenths, 1))))
+    if turning_capped:
+        capped.add("comfort_kink")
+
+    # width_step: a ride width that changes too fast.
+    if widths is not None:
+        steps = _width_steps(widths, dist, length, closed)
+        for _, _, (_, index, (change, way)) in steps.runs:
+            warnings.append((dist[index], make_issue("width_step", "warning", "points", f"/rows/{index}",
+                                                     a=km(dist[index]), w=decimal_text(round_div(change, 10), 2),
+                                                     l=decimal_text(round_div(way, 100), 1))))
+        if steps.capped:
+            capped.add("width_step")
+
     # uturn: the direction of the segment at a point against every segment that starts up to 30 m further along:
     # more than 150 degrees apart (dot < 0 and dot^2 > cos^2(150) |u|^2 |v|^2, cos^2(150) = 3/4).
     turns = _Places()
     comparisons = 0
-    for i in range(segments):
-        a, b = point(i), point(i + 1)
-        ux, uy = b[0] - a[0], b[1] - a[1]
+    for i, (ux, uy) in enumerate(ways):
         uu = ux * ux + uy * uy
         j = i + 1
-        while j < (i + segments if closed else segments) and station(j) - station(i) <= UTURN_WINDOW_MM:
+        end = station(i) + UTURN_WINDOW_MM
+        while j < (i + segments if closed else segments) and station(j) <= end:
             comparisons += 1
             if comparisons > UTURN_COMPARISONS_MAX:
                 break
-            c, d = point(j), point(j + 1)
-            vx, vy = d[0] - c[0], d[1] - c[1]
+            vx, vy = ways[j % n]
             dot = ux * vx + uy * vy
             if dot < 0 and 4 * dot * dot > 3 * uu * (vx * vx + vy * vy):
                 if not turns.add(i, -i, (station(i) + station(j)) // 2):
@@ -400,14 +497,15 @@ def build_report(shaping=None, compile_report=None, src=None, manifest=None, mov
                             shaper_infos, left_out)
     if manifest is None or src is None:
         raise ValueError("a compiled build needs its source and its pack's manifest")
-    checks = analyse(src.points, src.route["closed"])
+    closed = src.route["closed"]
+    checks = analyse(src.points, closed, compiler.ride_widths(src, distance.dist_mm(src.points, closed)[0]))
     if (checks.length != _integer(compile_report["lengthMm"])
             or len(src.points) != _integer(compile_report["pointCount"])):
         raise ValueError("the source is not the one the compile report is about")
     start = next(o for o in src.objects if o["type"] == "core.start")
     report["figures"] = {"lengthM": decimal_text(checks.length, 3), "climbM": decimal_text(checks.climb_mm, 3),
                          "maxGradePct": decimal_text(checks.max_grade_tenths, 1), "points": len(src.points),
-                         "closedLoop": src.route["closed"], "startAtM": decimal_text(start["at"], 3)}
+                         "closedLoop": closed, "startAtM": decimal_text(start["at"], 3)}
     report["compiler"] = exact(manifest["provenance"]["compiler"])
     report["frame"] = exact(manifest["frame"])
     report["pin"] = exact(compile_report["pin"])

@@ -21,10 +21,11 @@ import numpy as np
 
 from velojimaps import canonjson, hashing, limits
 from velojimaps.visual import placement as placement_rules
-from velojimaps_visual import VisualError, gz, mesh, splat, texture
+from velojimaps_visual import VisualError, gz, mesh, splat, texture, unpack2
 
-PLATFORMS = {"vspl@1": ["android", "win64"], "vmesh@1": ["android", "win64"], "ktx2astc@1": ["android"],
-             "vscn@1": ["android", "win64"]}
+PLATFORMS = {"vspl@1": ["android", "win64"], "vmesh@1": ["android", "win64"], "vmesh@2": ["android", "win64"],
+             "ktx2astc@1": ["android"], "vscn@1": ["android", "win64"]}
+MESH_FORMATS = ("vmesh@1", "vmesh@2")
 SPEC = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "spec")
 CATALOGUE_FILE = os.path.join(SPEC, "materials.catalogue.json")
 LIMITS_FILE = os.path.join(SPEC, "visual_limits.json")
@@ -195,12 +196,12 @@ def _check_placement(place, what):
     return dict(place)
 
 
-def _files_of(files, fmt, what):
+def _files_of(files, what, *formats):
     if not isinstance(files, (list, tuple)) or not files:
         raise VisualError("index_schema", f"{what}: one file or more")
     for f in files:
-        if not isinstance(f, VisualFile) or f.format != fmt:
-            raise VisualError("index_references", f"{what}: a {fmt} file")
+        if not isinstance(f, VisualFile) or f.format not in formats:
+            raise VisualError("index_references", f"{what}: a {' or '.join(formats)} file")
     return list(files)
 
 
@@ -288,12 +289,12 @@ def build(route, blocks=(), meshes=(), sky=None, hidden_road=(), streaming=None,
                                                                                          f"block {b['id']}")}
         total = 0
         for lod in lods:
-            files = _files_of(lod.get("files"), "vspl@1", f"block {b['id']}")
+            files = _files_of(lod.get("files"), f"block {b['id']}", "vspl@1")
             count = sum(splat.file_count(f.raw) for f in files)
             total += count
             written["lods"].append({"files": [keep(f) for f in files], "splats": count,
                                     "untilMm": _length(lod["untilMm"], 1, "untilMm")})
-        written["core"] = core_box(_files_of(lods[0]["files"], "vspl@1", f"block {b['id']}"))
+        written["core"] = core_box(_files_of(lods[0]["files"], f"block {b['id']}", "vspl@1"))
         need = None
         if "needMm" in b and b["needMm"]:
             need = _check_stretches(b["needMm"], lap, f"block {b['id']}")
@@ -309,7 +310,7 @@ def build(route, blocks=(), meshes=(), sky=None, hidden_road=(), streaming=None,
     for m in sorted(meshes, key=lambda x: x.get("id", "")):
         _check_id(m.get("id"))
         what = f"mesh {m['id']}"
-        files = _files_of(m.get("files"), "vmesh@1", what)
+        files = _files_of(m.get("files"), what, *MESH_FORMATS)
         written = {"files": [keep(f) for f in files], "id": m["id"],
                    "placement": _check_placement(m.get("placement"), what)}
         if "drawMm" in m:
@@ -326,7 +327,7 @@ def build(route, blocks=(), meshes=(), sky=None, hidden_road=(), streaming=None,
                 start = level["fromMm"]
                 if not previous < start <= LENGTH_MAX_MM or start >= written.get("drawMm", LENGTH_MAX_MM + 1):
                     raise VisualError("index_lod_order", f"{what}: increasing positive fromMm below drawMm")
-                parts = _files_of(level["files"], "vmesh@1", what)
+                parts = _files_of(level["files"], what, *MESH_FORMATS)
                 written["lods"].append({"fromMm": start, "files": [keep(f) for f in parts]})
                 files.extend(parts)  # Material checks and startup bytes cover every resident part.
                 previous = start
@@ -337,7 +338,8 @@ def build(route, blocks=(), meshes=(), sky=None, hidden_road=(), streaming=None,
             check = vmesh.check_shadow_uv if material["key"] == "mat.baked@1" else vmesh.check_billboard
             for part in files:
                 try:
-                    check(vmesh.read(part.raw), what)
+                    raw = part.raw
+                    check(vmesh.read(unpack2.unpack(raw) if part.format == "vmesh@2" else raw), what)
                 except Refused as exc:
                     raise VisualError(exc.code, exc.detail) from exc
         written["material"] = material
@@ -401,7 +403,7 @@ def build(route, blocks=(), meshes=(), sky=None, hidden_road=(), streaming=None,
         "startBytes": sum(listed[h].entry["size"] for h in start_files),
         "textureBytes": sum(f.entry["rawSize"] for f in listed.values() if f.format == "ktx2astc@1"),
         "totalBytes": sum(f.entry["size"] for f in listed.values()),
-        "vertices": sum(mesh.file_vertices(f.raw) for f in listed.values() if f.format == "vmesh@1"),
+        "vertices": sum(mesh.file_vertices(f.raw) for f in listed.values() if f.format in MESH_FORMATS),
     }
     raw = canonjson.dumps(doc)
     if len(raw) > limits.SCENERY_INDEX_RAW_MAX:

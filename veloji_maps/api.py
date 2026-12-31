@@ -10,7 +10,7 @@ import json
 import os
 import sys
 
-ADDON_VERSION = "0.7.0"
+ADDON_VERSION = "0.8.0"
 CONVENTIONS_VERSION = 2              # VLJ_Map["veloji_schema"] (spec/blender_scene.md)
 MAX_RESULT_BYTES = 8 * 1024
 MAX_LONG_BYTES = 20000               # guide() and help()
@@ -291,13 +291,16 @@ def _shaped(files, shaping, shaping_id):
     from velojimaps import draft, mapdoc
     shaping = draft.plain(shaping)
     doc = mapdoc.from_source({k: (v.encode("utf-8") if isinstance(v, str) else v) for k, v in files.items()})
+    if shaping.get("lineShiftM") is not None:
+        from . import road
+        road.mark_smoothed(doc["VLJ_Route"])
     out = _write(doc)
     out["shapingId"] = shaping_id
     if str(shaping.get("trimmedM")) in ("0", "None"):
         out["notices"] = [{"code": "starts_where_recording_began",
                            "message": "the line starts where the recording began"}]
     out["shaping"] = {k: shaping[k] for k in ("pointsRead", "pointsUsed", "endsApartM", "trimmedM", "privacyM",
-                                               "spacingM") if k in shaping}
+                                               "spacingM", "lineShiftM") if k in shaping}
     return out
 
 
@@ -455,11 +458,13 @@ def set_name(text, locale=None):
     return _rewrite(doc, locale=locale)
 
 
-@public("move the start gate to a distance (m) along the route; the loop turns, no point moves", mutating=True)
+@public("move the start gate to a distance (m) along the route; no point moves. turned: true, the loop now begins at the "
+        "gate and distances count from there. With scenery, ride widths or a hidden road turned is false: only the gate "
+        "moves, and distances count from where they did", mutating=True)
 def set_start(at_m):
     from velojimaps import mapdoc, startmove
 
-    from . import view
+    from . import road, scene, scene_visual, view
     doc = _doc()
     _, length = view.distances(doc["VLJ_Route"]["points"], doc["VLJ_Route"]["cyclic"])
     start = next(m for m in doc["VLJ_Markers"] if m["properties"]["veloji_type"] == "start")
@@ -468,12 +473,23 @@ def set_start(at_m):
         target - start["properties"]["veloji_at_mm"]
     if delta == 0:
         return {"changed": False, "atM": target / 1000.0}
-    if not doc["VLJ_Route"]["cyclic"] or start["properties"]["veloji_at_mm"] != 0:
-        # startmove turns a loop whose start is at 0; any other start is a distance only (the format's atDistM)
-        if not (0 <= target < length if doc["VLJ_Route"]["cyclic"] else 0 <= target <= length):
-            return {"ok": False, "error": "move_outside_route", "fix": f"give a distance under {length / 1000.0} m"}
+    route = doc["VLJ_Route"]
+    settled = "veloji_left_mm" in route["points"] or route["properties"].get("veloji_hidden_road_mm") or \
+        any(True for name in scene.VISUAL for _ in scene_visual._objects(name))
+    # startmove turns a loop whose start is at 0, its heights and distances too. Scenery and ride widths would not follow,
+    # so there, as with any other start, only the gate moves (the format's atDistM)
+    stays = not route["cyclic"] or start["properties"]["veloji_at_mm"] != 0 or settled
+    if stays and not (0 <= target < length if route["cyclic"] else 0 <= target <= length):
+        return {"ok": False, "error": "move_outside_route", "fix": f"give a distance under {length / 1000.0} m"}
+    place = target if stays else target % length
+    for marker in _segments(doc):
+        low, high = (marker["properties"][key] for key in ("veloji_from_mm", "veloji_to_mm"))
+        if low < place < high or low > high and not high <= place <= low:
+            return {"ok": False, "error": "start_inside_segment", "fix": "choose a place outside the timed segment "
+                    f"from {low / 1000.0} to {high / 1000.0} m"}
+    if stays:
         start["properties"]["veloji_at_mm"] = target
-        return _rewrite(doc, atM=target / 1000.0)
+        return _rewrite(doc, atM=target / 1000.0, turned=False)
     from velojimaps import canonjson
     src = mapdoc.to_source(doc)
     tree = mapdoc._raw(canonjson.loads(src["map.json"], 64, keys_ascii_unique_case=False, reject_null=False,
@@ -488,7 +504,9 @@ def set_start(at_m):
     for key in ("veloji_map_id", "veloji_based_on", "veloji_kept_json"):
         if key in doc["VLJ_Map"]:
             new["VLJ_Map"][key] = doc["VLJ_Map"][key]
-    return _rewrite(new, atM=target / 1000.0)
+    if road.is_smoothed(route):
+        road.mark_smoothed(new["VLJ_Route"])
+    return _rewrite(new, atM=target / 1000.0, turned=True)
 
 
 @public("add a timed segment from_m to to_m (m along the route) with a name in the default locale", mutating=True)
@@ -526,28 +544,64 @@ def remove_segment(id):  # noqa: A002
     return _rewrite(doc, removed=id)
 
 
-@public("paint the ride widths left_m and right_m on the points from_m to to_m (m); turns widths mode on",
+@public("paint the ride widths left_m and right_m from from_m to to_m (m), with ramps of 4 cm a metre: outside a "
+        "narrower stretch, inside a wider one. Says how long the ramps are (rampM) and the widths reached",
         mutating=True)
 def set_ride_widths(from_m, to_m, left_m, right_m):
-    from velojimaps import compiler
+    from velojimaps import mapdoc, ridingline
 
-    from . import view
+    from . import road, view
     doc = _doc()
     route = doc["VLJ_Route"]
-    pts, props = route["points"], route["properties"]
-    half = props["veloji_half_width_mm"]
-    n = len(pts["veloji_east_mm"])
-    widths = [[pts["veloji_left_mm"][i], pts["veloji_right_mm"][i]] for i in range(n)] if "veloji_left_mm" in pts \
-        else [[half, half] for _ in range(n)]
-    dist, _ = view.distances(pts, route["cyclic"])
-    before = [list(w) for w in widths]
-    compiler.apply_stretches(dist, [(_mm_of(from_m), _mm_of(to_m), _mm_of(left_m), _mm_of(right_m))], widths)
-    pts["veloji_left_mm"] = [w[0] for w in widths]
-    pts["veloji_right_mm"] = [w[1] for w in widths]
+    pts, props, start, end = route["points"], route["properties"], _mm_of(from_m), _mm_of(to_m)
+    if end < start and not route["cyclic"]:
+        return {"ok": False, "error": "stretch_order", "fix": "give from_m before to_m: only a loop has a stretch "
+                "across its start"}
+    dist, length = view.distances(pts, route["cyclic"])
+    keys = ("veloji_left_mm", "veloji_right_mm")
+    before = [pts.get(key) or [props["veloji_half_width_mm"]] * len(dist) for key in keys]
+    ramps, reached, notices = [], [], []
+    for key, side, old, width in zip(keys, ("left", "right"), before, (left_m, right_m)):
+        pts[key] = list(old)
+        ramp, most = ridingline.paint(pts[key], dist, length, route["cyclic"], start, end, _mm_of(width))
+        ramps.append(ramp)
+        reached.append(most)
+        beside = road.ramps_left(pts[key], dist, length, start, end, _mm_of(width)) if most is not None else None
+        if beside:
+            whole = f"from {beside[0] // 1000} to {beside[1] // 1000 + 1} m"
+            notices.append({"code": "ramps_left", "message": f"the road stays narrower on the {side} beside the stretch: "
+                            f"these may be the ramps of an earlier width. Paint {whole} to take them away"})
     props["veloji_widths_mode"] = True
-    from velojimaps import mapdoc
     props["veloji_route_sha256"] = mapdoc.route_sha256(pts)
-    return _rewrite(doc, pointsPainted=sum(1 for a, b in zip(before, widths) if a != b))
+    out = _rewrite(doc, pointsPainted=sum(1 for a, b in zip(zip(*before), zip(*(pts[key] for key in keys))) if a != b),
+                   rampM=max(ramps) / 1000.0)
+    if reached[0] is not None:
+        out.update(leftM=reached[0] / 1000.0, rightM=reached[1] / 1000.0)
+        if reached[0] < _mm_of(left_m) or reached[1] < _mm_of(right_m):
+            notices.append({"code": "stretch_too_short", "message": "the stretch is too short for its ramps and does "
+                            "not reach the whole width: make it longer"})
+    if notices:
+        out["notices"] = notices
+    return out
+
+
+@public("compare the ride widths with the drawn road: medians (m) and places outside it or unused. apply=True fits them "
+        "margin_m inside the asphalt, with ramps. objects names the road's meshes, by default those with mat.road@1",
+        mutating=True)
+def fit_ride_widths(objects=None, margin_m=0.35, apply=False):
+    from . import road
+    doc = _doc()
+    out = road.fit_ride_widths(doc, objects, margin_m, apply)
+    return _rewrite(doc, **out) if out.get("applied") else out
+
+
+@public("preview the line without its kinks, which jolt a rider at the edge of the road: kinks before and after, shift "
+        "(m, at most 0.5). apply=True moves the line. Start and segments keep their places on the ground", mutating=True)
+def smooth_route(apply=False):
+    from . import road
+    doc = _doc()
+    out = road.smooth_route(doc, apply)
+    return _rewrite(doc, **out) if out.get("applied") else out
 
 
 @public("set the road's ride half width and pavement (m)", mutating=True)
@@ -648,9 +702,19 @@ def _issue(i):
     return out
 
 
-def _warning(w):
+WARNING_FIXES = {
+    "comfort_kink": "a rider at the edge of the road is jolted here: call v.smooth_route(apply=True) once, but not on "
+                    "a line from Creator Kit 1.8.0, which is smoothed already. Corners that stay need a rounder curve",
+    "width_step": "a rider at the edge of the road is jolted here: paint the narrower stretch again with "
+                  "v.set_ride_widths(from_m, to_m, left_m, right_m), which makes ramps at both ends"}
+SMOOTHED_FIX = ("a rider at the edge of the road is jolted here, and the line is smoothed already: move its points here "
+                "onto a rounder curve in Edit Mode, then call v.sync_route()")
+
+
+def _warning(w, smoothed):
+    fix = SMOOTHED_FIX if smoothed and w["code"] == "comfort_kink" else WARNING_FIXES.get(w["code"], "")
     return {"code": w["code"], "severity": "warning", "where": w.get("at", ""), "params": w.get("params", {}),
-            "fix": "", "actor": "person"}
+            "fix": fix, "actor": "claude" if fix else "person"}
 
 
 def _scene_issues(doc):
@@ -688,9 +752,11 @@ def _cache_warnings():
     return [dict(warning, where="cache", actor="person") for warning in BuildCache(folder).warnings]
 
 
-def _check_built(built):
+def _check_built(built, doc):
     """draft.build's issues (the compiler's and the table's) and its comfort warnings, as Claude reads them."""
-    return [_issue(i) for i in built["issues"]], [_warning(w) for w in built["warnings"]] + _cache_warnings()
+    from . import road
+    smoothed = road.is_smoothed(doc["VLJ_Route"])
+    return [_issue(i) for i in built["issues"]], [_warning(w, smoothed) for w in built["warnings"]] + _cache_warnings()
 
 
 @public("remove cached visual files unused by the latest keep_versions builds of this saved map")
@@ -718,7 +784,7 @@ def repeat_ground(object_name, *, apply=False, max_vertices=180000):
     return prepare(object_name, apply=apply, max_vertices=max_vertices)
 
 
-@public("preview a supplied mesh level in metres (app 0.42+). Use apply=True to assign, zero to detach. See guide('mesh-lods')",
+@public("preview a supplied mesh level in metres. Use apply=True to assign, zero to detach. See guide('mesh-lods')",
         mutating=True)
 def set_mesh_lod(base, alternate, from_m, apply=False):
     from . import scene_visual
@@ -731,13 +797,13 @@ def surface_plan(*, offset=0, limit=12):
     return surfaces.plan(offset, limit)
 
 
-@public("preview UV0 Repeat, then apply=True for mat.repeat@1 with no extra triangles (app 0.42+)", mutating=True)
+@public("preview UV0 Repeat, then apply=True for mat.repeat@1 with no extra triangles", mutating=True)
 def native_repeat(object_name, *, apply=False):
     from . import surfaces
     return surfaces.prepare(object_name, apply=apply)
 
 
-@public("preview static casters or pass object names. apply=True bakes UV1 and keeps repeating UV0 (app 0.42+)",
+@public("preview static casters or pass object names. apply=True bakes UV1 and keeps repeating UV0",
         mutating=True)
 def bake_shadows(object_name, *, casters=None, sun_direction=None, resolution=512, strength=0.75, apply=False):
     from . import surfaces
@@ -752,13 +818,37 @@ def set_material(material, key, params):
     return scene_visual.set_material(material, key, params)
 
 
+@public("how finely one image is stored: fine, normal (what every picture has) or light, about half the size of normal. "
+        "picture_plan() leaves a chosen one alone, also with normal; None takes the choice back. See guide('download-size')",
+        mutating=True)
+def set_picture_detail(image_name, detail):
+    from . import pictures
+    return pictures.set_detail(image_name, detail)
+
+
+@public("the largest side one image is stored with: 256, 512, 1024, 2048 or 4096 pixels, or None for the whole picture. "
+        "The file of the picture stays as it is. See guide('download-size')", mutating=True)
+def set_picture_size(image_name, side):
+    from . import pictures
+    return pictures.set_size(image_name, side)
+
+
+@public("photos finer than riders can see from the road, how to store them lighter, and the MB it would save. target_mb plans "
+        "for a whole map of that size, from the last build. It leaves out ground, and what is named like grass or leaves: "
+        "read the rows (offset for the next) before apply=True marks all of them. set_picture_detail(name, 'normal') leaves "
+        "one out. A large map takes up to a minute", mutating=True)
+def picture_plan(target_mb=None, apply=False, offset=0):
+    from . import pictures
+    return pictures.plan(target_mb, apply, offset)
+
+
 @public("the one rule table, the compiler's checks and the comfort warnings; issues with code, severity, where, fix, "
         "actor; no audience")
 def validate():
     doc = _doc()
     scene_issues = _scene_issues(doc)
     map_id, revision, _ = _build_numbers(doc)          # the version build_start() writes (it reuses this build)
-    issues, warnings = _check_built(build_in_memory(doc, map_id=map_id, revision=revision))
+    issues, warnings = _check_built(build_in_memory(doc, map_id=map_id, revision=revision), doc)
     issues = scene_issues + issues
     if doc["VLJ_Map"].get("veloji_map_id"):            # a next revision: the store checks the earlier types
         warnings.append({"code": "object_types_checked_by_store", "severity": "warning", "where": "objects",
@@ -806,13 +896,13 @@ def _build_version(job_id, *, job_folder=None, cache=None):
 
     import bpy
     from velojimaps import buildrec, hashing, mapdoc, safefs
-    from . import build_state
+    from . import build_state, size_report
 
     doc = _doc()
     map_id, revision, based = _build_numbers(doc)
     files = mapdoc.to_source(doc)
     built = build_in_memory(doc, map_id=map_id, revision=revision, files=files)     # validate()'s, if unchanged
-    issues, warnings = _check_built(built)
+    issues, warnings = _check_built(built, doc)
     result = {"ok": built["ok"], "issues": issues, "warnings": warnings}
     if built["ok"]:
         folder_of_blend, stem = _blend_paths()
@@ -824,13 +914,15 @@ def _build_version(job_id, *, job_folder=None, cache=None):
             from .workers import checked_version, export_visual
             scenery = export_visual.checked_scene(doc, job_folder)
             from velojimaps_visual import mesh
-            meshes = mesh.build_groups(scenery.meshes, cache=cache, prepared=True)
+            from . import scene_visual
+            meshes = mesh.build_groups(scenery.meshes, cache=cache, prepared=True,
+                                       recipes=scene_visual.mesh_recipes(scenery, cache))
             fingerprint = checked_version.fingerprint(scenery, meshes, built["files"], based, files)
             scenery_key = build_state.scenery_digest(scenery, checked=True)
             previous_result = checked_version.reuse(job_folder, final, fingerprint, cache)
             if (job_folder / "cancel").exists():
                 return {"ok": False, "error": "cancelled"}
-            if previous_result:
+            if previous_result and size_report.known(final):
                 build_state.remember(final, scenery_key)
                 return {**previous_result, "warnings": warnings, "issues": issues}
         incoming = os.path.join(base, ".incoming-" + job_id)
@@ -839,7 +931,7 @@ def _build_version(job_id, *, job_folder=None, cache=None):
         if job_folder is not None:
             built = dict(built)
             try:
-                extra_files, extra_bytes = export_visual.attach(scenery, meshes, built, out, job_folder, cache)
+                extra_files, extra_bytes, names = export_visual.attach(scenery, meshes, built, out, job_folder, cache)
             except Exception:
                 shutil.rmtree(incoming, onexc=cache.unlink_readonly)
                 raise
@@ -848,7 +940,8 @@ def _build_version(job_id, *, job_folder=None, cache=None):
         if job_folder is not None:
             del scenery, meshes
             from velojimaps.visual import check
-            verdict = check.check_build(incoming)
+            from velojimaps_visual import unpack2
+            verdict = check.check_build(incoming, unpack2.unpack)
             if verdict["result"] != "accepted":
                 shutil.rmtree(incoming, onexc=cache.unlink_readonly)
                 issue = {"severity": "error", "code": verdict["code"], "on": "scenery",
@@ -888,6 +981,9 @@ def _build_version(job_id, *, job_folder=None, cache=None):
                       gameplayHash=_hex(built["gameplayHash"])[:8], files=len(built["files"]) + extra_files,
                       storedBytes=extra_bytes + sum(len(data) for data in built["files"].values()))
         if job_folder is not None:
+            size_report.remember(final, built["manifestSha256"], names)
+        result["size"] = size_report.line(final)
+        if job_folder is not None:
             checked_version.remember(job_folder, final, fingerprint, cache, result)
         build_state.remember(final, scenery_key)
     else:
@@ -905,6 +1001,13 @@ def build_status(job):
         return {"ok": False, "job": job, "state": "refused", "error": res.get("error"), "fix": res.get("fix", ""),
                 "issues": res.get("issues", [])}
     return st
+
+
+@public("what a finished build weighs: the download before the start and during the ride, MB by kind, the largest pictures "
+        "and meshes by your names, and what would help. The last build, or a build folder")
+def size_report(folder=None):
+    from . import size_report as sizes
+    return sizes.of(folder)
 
 
 @public("map.json and route.json of the scene into an empty folder (for tests; a map's source is its .blend)")
@@ -990,11 +1093,14 @@ def save(reason):
     return {"saved": os.path.basename(bpy.data.filepath), "reason": str(reason)[:200]}
 
 
-@public("guide topics: materials for all ten materials and fixed leaves, visual-parts for 2K terrain and cutouts, "
-        "native-surfaces for tiling photos and baked shadows, mesh-lods for mesh levels, facades, quest-setup for USB "
+@public("guide topics: road for the riding line and the ride widths, "
+        "materials for all ten materials and fixed leaves, visual-parts for 2K terrain and cutouts, "
+        "native-surfaces for tiling photos and baked shadows, mesh-lods for mesh levels, download-size for what a build weighs "
+        "and lighter pictures, facades, quest-setup for USB "
         "tests, or all. How scenery should look is in the Veloji MCP tool read_scenery_guide", long=True)
 def guide(topic="all"):
-    extra = {"materials": "materials.md", "native-surfaces": "native-surfaces.md", "mesh-lods": "mesh-lods.md"}
+    extra = {"materials": "materials.md", "native-surfaces": "native-surfaces.md", "mesh-lods": "mesh-lods.md",
+             "download-size": "download-size.md", "road": "road.md"}
     if isinstance(topic, str):
         topic = topic.strip().lower()
     name = extra.get(topic, "guide.md") if isinstance(topic, str) else "guide.md"

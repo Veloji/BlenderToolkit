@@ -1,5 +1,7 @@
 """Read the Blender scenery conventions into the writer's in-memory value."""
 from contextlib import contextmanager
+import filecmp
+import hashlib
 import math
 import os
 from pathlib import Path
@@ -8,7 +10,7 @@ import bpy
 import numpy as np
 
 from velojimaps import distance
-from velojimaps_visual import source
+from velojimaps_visual import lean, source
 
 from . import scene
 from .scene import has_visual, linked_path
@@ -24,6 +26,11 @@ LEAF_NEUTRAL = 204                 # the vertex byte that leaves the photo uncha
 REPEAT = "mat.repeat@1"
 BAKED = "mat.baked@1"
 SHADOW_UV = "VLJ_Shadow"
+PHOTOS = ("mat.ground@1", REPEAT, BAKED)       # whose photo is stored as the creator chooses
+DETAIL = {"fine": 4, "normal": 6, "light": 8}  # texels a side of one ASTC block
+DETAIL_KEY = "veloji_detail"                   # on the image, absent for normal
+SIDES = (256, 512, 1024, 2048, 4096)           # the largest side a picture may be stored with
+SIDE_KEY = "veloji_side"                       # on the image, absent for the whole picture
 
 
 def existing_mask(mat):
@@ -53,6 +60,14 @@ def existing_mask(mat):
     return tex.image if alpha.is_linked and alpha.links[0].from_socket == tex.outputs["Alpha"] else None
 
 
+def stored_size(size, side):
+    """The pixels of a picture whose finest levels are left out until no side is over `side` (None: the whole picture)."""
+    width, height = size
+    while side and max(width, height) > side:
+        width, height = max(1, width // 2), max(1, height // 2)
+    return width, height
+
+
 def foliage_problem(image, cap):
     """Check Blender's original channel depth before RGB expands to opaque RGBA."""
     if image.source != "FILE" or not image.filepath:
@@ -62,8 +77,9 @@ def foliage_problem(image, cap):
     width, height = image.size
     if not width or not height:
         return "texture_colour", "relink a readable sRGB RGBA image with an alpha mask"
-    if max(width, height) > cap:
-        return "texture_too_large", f"resize the cutout image to at most {cap} pixels on each side"
+    side = image.get(SIDE_KEY)
+    if max(stored_size((width, height), side if side in SIDES else None)) > cap:
+        return "texture_too_large", f"store the cutout with at most {cap} pixels a side: v.set_picture_size({image.name!r}, {cap})"
     if image.depth not in (32, 64, 128):
         return "texture_colour", "use an RGBA file with a separate alpha channel, such as a transparent PNG"
     return None
@@ -166,6 +182,10 @@ def interpretation(image):
     return [image.colorspace_settings.name, image.alpha_mode, 2]
 
 
+def linear_to_srgb(rgb):
+    return np.where(rgb <= 0.0031308, 12.92 * rgb, 1.055 * np.maximum(rgb, 0) ** (1 / 2.4) - 0.055)
+
+
 def image_pixels(image, *, release=True):
     """Decode a linked image as top-row-first RGBA8. Limit temporary colour-conversion arrays to a strip."""
     from velojimaps_visual import VisualError
@@ -173,7 +193,7 @@ def image_pixels(image, *, release=True):
         raise VisualError("image_packed", "unpack the image and link its file")
     width, height = image.size
     # Blender 5.3 exposes byte-backed PNG pixels in their file encoding, including sRGB-tagged PNGs.
-    linear_to_srgb = image.is_float and image.colorspace_settings.name == "sRGB"
+    linear = image.is_float and image.colorspace_settings.name == "sRGB"
     rgba = np.empty((height, width, 4), dtype=np.float32)
     with _stored_colours(image):
         image.pixels.foreach_get(rgba.reshape(-1))
@@ -184,9 +204,8 @@ def image_pixels(image, *, release=True):
     for start in range(0, height, rows):
         stop = min(height, start + rows)
         strip = rgba[start:stop]
-        if linear_to_srgb:
-            rgb = strip[:, :, :3]
-            rgb[:] = np.where(rgb <= 0.0031308, 12.92 * rgb, 1.055 * np.maximum(rgb, 0) ** (1 / 2.4) - 0.055)
+        if linear:
+            strip[:, :, :3] = linear_to_srgb(strip[:, :, :3])
         out[height - stop:height - start] = np.floor(255 * np.clip(strip[::-1], 0, 1) + 0.5).astype(np.uint8)
     return out
 
@@ -197,7 +216,20 @@ def texture_pixels(value):
         yield name, image_pixels(bpy.data.images[name])
 
 
-def _cached_image_files(value, name, uses, tools, cache, prepared, cutouts):
+def picture_block(key, slot, detail):
+    """The ASTC block of a picture in a material's slot. A photo is stored as chosen. Leaves need their sharp edges, paint,
+    baked shadows and the sky their smooth steps: a choice there can only be finer than the rule."""
+    rule = 4 if key in CUTOUTS else 6
+    chosen = DETAIL.get(detail, rule)
+    return chosen if slot == "photo" and key in PHOTOS else min(rule, chosen)
+
+
+def _within(pixels, side):
+    from velojimaps_visual import texture
+    return texture.level_within(pixels, side) if side else pixels
+
+
+def _cached_image_files(value, name, uses, tools, cache, prepared, blocks):
     import hashlib
     import json
     from velojimaps_visual import cache as cache_tools, index, texture
@@ -217,11 +249,11 @@ def _cached_image_files(value, name, uses, tools, cache, prepared, cutouts):
     pixel_sha = cache.memo.get(file_sha) if file_sha and interpretations.get(file_sha) == settled else None
     with open(texture.PIN_FILE, "rb") as pin:
         encoder_sha = json.load(pin)["binaries"][texture.platform_word()]["sha256"]
-    pixels = None
+    pixels, side = None, value.textures[name].get("side")
     for colour, cap, sky in uses:
-        block = 4 if (name, colour, cap, sky) in cutouts else 6
+        block = blocks[name, colour, cap, sky]
         settings = {"colour": colour, "block": block, "preset": "medium", "mips": not sky,
-                    "encoder": encoder_sha, "maxSize": cap or 0}
+                    "encoder": encoder_sha, "maxSize": cap or 0, "side": side or 0}
         recipe = cache_tools.key("texture", "ktx2astc@1", settings, [pixel_sha]) if pixel_sha else None
         item = cache.lookup(recipe) if recipe else None
         if not item and pixels is None:
@@ -238,7 +270,13 @@ def _cached_image_files(value, name, uses, tools, cache, prepared, cutouts):
             recipe = cache_tools.key("texture", "ktx2astc@1", settings, [pixel_sha])
             item = cache.lookup(recipe)
         if item is None:
-            raw = texture.authored_file(pixels, colour, sky=sky, block=block, max_size=cap, tools=tools)
+            try:
+                raw = texture.authored_file(_within(pixels, side), colour, sky=sky, block=block, max_size=cap, tools=tools)
+            except source.VisualError as error:
+                if error.code != "texture_too_large":
+                    raise
+                raise source.VisualError(error.code, f"{name} has too many pixels: v.set_picture_size({name!r}, "
+                                                     f"{min(cap or SIDES[-1], SIDES[-1])})") from error
             item = cache.put(recipe, index.visual_file("ktx2astc@1", raw))
         if prepared:
             from velojimaps_visual.build import WrittenFile
@@ -248,6 +286,32 @@ def _cached_image_files(value, name, uses, tools, cache, prepared, cutouts):
         yield (name, colour, cap, sky), file
 
 
+def source_hash(texture):
+    """The SHA-256 of a linked picture's file, read once a build."""
+    if "sourceHash" not in texture:
+        with texture["path"].open("rb") as stream:
+            texture["sourceHash"] = hashlib.file_digest(stream, "sha256").hexdigest()
+    return texture["sourceHash"]
+
+
+def mesh_recipes(value, cache):
+    """How fine each material's meshes are written (lean.py). Blender decodes a whole picture to tell its size, so the
+    cache remembers the sizes of the files it has seen."""
+    sizes = cache.data.setdefault("imageSizes", {})
+
+    def size(name):
+        image, texture = bpy.data.images[name], value.textures[name]
+        if image.is_dirty or not texture["path"]:
+            return image.size
+        digest = source_hash(texture)
+        if digest not in sizes:
+            sizes[digest] = list(image.size)
+            image.buffers_free()
+        return sizes[digest]
+
+    return lean.recipes(value.materials, size)
+
+
 def encoded_textures(value, tools=None, *, cache=None, prepared=False):
     """Yield each encoded use of an image. Catalogue slots choose the file colour space and size cap."""
     from velojimaps.visual.gzipstrict import load_catalogue
@@ -255,41 +319,75 @@ def encoded_textures(value, tools=None, *, cache=None, prepared=False):
 
     catalogue = load_catalogue()
     uses = {}
-    cutouts = set()
+    blocks = {}
     for mat in value.materials.values():
         entry = source.material_fields(mat, catalogue, mat["key"])
         for slot, image_name in mat["textures"].items():
             rule = entry["textures"][slot]
             uses.setdefault(image_name, set()).add((rule["colour"], rule["maxSize"], False))
+            # A cutout and a ground that share an image differ in maxSize: each keeps its own block and cache entry.
+            blocks[image_name, rule["colour"], rule["maxSize"], False] = picture_block(
+                entry["key"], slot, value.textures[image_name].get("detail"))
             if entry["key"] in CUTOUTS:
-                # Finer ASTC blocks for thin silhouettes. A shared ground
-                # image keeps its own encoder settings and cache entry.
                 problem = foliage_problem(bpy.data.images[image_name], rule["maxSize"])
                 if problem:
                     raise source.VisualError(*problem)
-                cutouts.add((image_name, rule["colour"], rule["maxSize"], False))
     if value.sky:
-        uses.setdefault(value.sky["image"], set()).add(("srgb", None, True))
+        name = value.sky["image"]
+        uses.setdefault(name, set()).add(("srgb", None, True))
+        blocks[name, "srgb", None, True] = picture_block(None, "sky", value.textures[name].get("detail"))
     for name in sorted(uses):
         ordered = sorted(uses[name], key=lambda item: (item[0], item[2], item[1] or 0))
         if cache is not None:
-            yield from _cached_image_files(value, name, ordered, tools, cache, prepared, cutouts)
+            yield from _cached_image_files(value, name, ordered, tools, cache, prepared, blocks)
             continue
-        pixels = image_pixels(bpy.data.images[name])
+        pixels = _within(image_pixels(bpy.data.images[name]), value.textures[name].get("side"))
         for colour, cap, sky in ordered:
             use = name, colour, cap, sky
-            yield use, texture.authored_file(pixels, colour, sky=sky, block=4 if use in cutouts else 6,
-                                             max_size=cap, tools=tools)
+            yield use, texture.authored_file(pixels, colour, sky=sky, block=blocks[use], max_size=cap, tools=tools)
         del pixels
 
 
+def _file(image):
+    """The whole path of a picture's file, wherever its .blend is; None without one."""
+    path = bpy.path.abspath(image.filepath, library=image.library) if image.source == "FILE" and image.filepath else ""
+    return os.path.normcase(os.path.realpath(path)) if path else None
+
+
+def _same(one, other):
+    """Whether two paths hold the same picture. A kit from another folder needs a copy of its pictures beside the map."""
+    return one == other or bool(one and other and os.path.isfile(one) and os.path.isfile(other)
+                                and filecmp.cmp(one, other, shallow=False))
+
+
 def _image(image, value, issues):
-    if image.name not in value.textures:
-        if image.packed_file:
-            issues.append(source.refusal("image_packed", image.name, "unpack the image and link its file"))
-        srgb = image.colorspace_settings.name == "sRGB"
-        value.textures[image.name] = {"name": image.name, "colourSpace": "srgb" if srgb else "linear",
-                                      "path": linked_path(image.filepath.replace(os.sep, "/"))}
+    known = value.textures.get(image.name)
+    if known and not bpy.data.libraries:
+        return image.name                  # the names of a file's own pictures are unique
+    srgb = image.colorspace_settings.name == "sRGB"
+    picture = {"name": image.name, "colourSpace": "srgb" if srgb else "linear",
+               "path": linked_path(image.filepath.replace(os.sep, "/")), "file": _file(image)}
+    detail, side = image.get(DETAIL_KEY, "normal"), image.get(SIDE_KEY)
+    if detail in DETAIL and detail != "normal":        # receipts of builds before the choice existed stay right
+        picture["detail"] = detail
+    if side in SIDES:
+        picture["side"] = side
+    if known:                              # one that is linked from another .blend may have the name of another
+        if not _same(known["file"], picture["file"]):
+            issues.append(source.refusal("image_name_twice", image.name, "two pictures have this name, one of them linked from "
+                                         "another .blend: rename one"))
+        elif any(known.get(key) != picture.get(key) for key in ("colourSpace", "detail", "side")):
+            issues.append(source.refusal("image_name_twice", image.name, "two pictures have this name, one of them linked from "
+                                         "another .blend, and their detail, side or colour space differ: choose the same for "
+                                         "both or rename one"))
+        return image.name
+    value.textures[image.name] = picture
+    if image.packed_file:
+        issues.append(source.refusal("image_packed", image.name, "unpack the image and link its file"))
+    if detail not in DETAIL:
+        issues.append(source.refusal("picture_detail", image.name, "choose it with v.set_picture_detail(name, detail)"))
+    if side is not None and side not in SIDES:
+        issues.append(source.refusal("picture_size", image.name, "choose it with v.set_picture_size(name, side)"))
     return image.name
 
 
@@ -652,13 +750,6 @@ def _fix_leaves(slot):
     colours[~colours.any(axis=1)] = LEAF_NEUTRAL
     colours[:, 3] = 255
     slot["colours"] = colours
-    # The writer gives a vertex the light of its first corner. Corners that differ get a vertex each.
-    corners = slot["corners"].astype(np.int64)
-    light = np.ascontiguousarray(colours).view("<u4")[:, 0]
-    _, first, inverse = np.unique(corners << 32 | light, return_index=True, return_inverse=True)
-    if len(first) > len(np.unique(corners)):
-        slot["positions"] = slot["positions"][corners[first]]
-        slot["corners"] = inverse.ravel().astype(np.int32)
 
 
 def shadow_uv_problem(mesh, index):

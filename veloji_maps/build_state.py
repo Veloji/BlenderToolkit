@@ -61,6 +61,7 @@ def scenery_digest(value, *, checked=False):
             # The encoder consumes Blender pixels when there is no clean relative file.
             source = [image.filepath, _digest(scene_visual.image_pixels(image, release=False))]
         textures[name] = [source, *scene_visual.interpretation(image), image.is_dirty]
+        textures[name] += [info[key] for key in ("detail", "side") if key in info]
     blocks = [dict(block, levels=[dict(level, path=link(level["path"], level["sha256"]))
                                   for level in block["levels"]]) for block in value.blocks]
 
@@ -84,6 +85,22 @@ def remember(folder, scenery):
         Path(tmp.name).unlink(missing_ok=True)
 
 
+def _last(project):
+    """(the receipt of the last completed export, its folder)."""
+    data = json.loads(safefs.read_in_folder(project, _RECEIPT, 1024))
+    if data["version"] != 1 or not pin.is_writer_map_id(data["mapId"]) or not pin.is_revision(data["revision"]):
+        raise ValueError(_RECEIPT)
+    return data, project / "build" / f"{data['mapId']}@{data['revision']}"
+
+
+def last_folder(project):
+    """The folder of the last completed export, or None."""
+    try:
+        return _last(project)[1]
+    except (OSError, ValueError, TypeError, KeyError, safefs.UnsafePath, safefs.TooLarge):
+        return None
+
+
 def changed(doc):
     """Return None if either the build or the live inputs cannot be compared reliably."""
     import bpy
@@ -93,12 +110,10 @@ def changed(doc):
         return None
     project = Path(bpy.data.filepath).with_suffix(".veloji")
     try:
-        data = json.loads(safefs.read_in_folder(project, _RECEIPT, 1024))
+        data, folder = _last(project)
         map_id, revision, scenery = data["mapId"], data["revision"], data["scenery"]
-        if (data["version"] != 1 or not pin.is_writer_map_id(map_id) or not pin.is_revision(revision)
-                or (scenery is not None and not hashing.is_hex64(scenery))):
+        if scenery is not None and not hashing.is_hex64(scenery):
             return None
-        folder = project / "build" / f"{map_id}@{revision}"
         record = buildrec.read(folder)
         if (record["mapId"] != map_id or record["revision"] != revision
                 or data["proof"] != _digest([record, scenery])):

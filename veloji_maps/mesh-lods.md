@@ -1,7 +1,7 @@
 # Hand-made mesh levels
 
-Riders need app 0.42 or later. An older app drops the whole scenery of a pack with mesh levels, so check
-what riders have before publishing. Riders see a switch near the road: give levels only to what always
+Riders need app 0.44 or later: an older app shows the road without these meshes. Check what riders have
+before publishing. Riders see a switch near the road: give levels only to what always
 stays far away and read the scenery guide, chapter distance, first. No geometry is generated or
 simplified by this tool. Save the editable project before changing groups.
 
@@ -36,7 +36,7 @@ For a read-only check on a saved file, run these commands with the add-on enable
     blender -b park.blend --command veloji set_mesh_lod '{"base":"Far wood","alternate":"Far wood light","from_m":900}'
 
 The second command previews the assignment. To persist changes, apply and save in the same
-Blender session. Keep the original file for clients that only support the base mesh.
+Blender session.
 
 ## Choose a distance
 

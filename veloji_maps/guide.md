@@ -7,7 +7,7 @@ All maps use the same rules and auto-steering. Imported steering settings yield 
 
 ## Build editable scenery with Blender
 
-Use Veloji Maps 0.7.0 in Blender 5.3 with Creator Kit 1.7.0. Keep the .blend as editable source.
+Use Veloji Maps 0.8.0 in Blender 5.3 with Creator Kit 1.8.0. Keep the .blend as editable source.
 Before building scenery read the scenery guide: the Veloji MCP tool `read_scenery_guide`, chapter start first,
 or https://mcp.veloji.com/docs/scenery/start.md. It says how scenery should look and what it may cost.
 This guide covers the add-on. `v.guide("materials")` lists the ten materials and what each needs.
@@ -18,7 +18,7 @@ Read `v.guide("quest-setup")` before local tests.
 ## Install and connect
 
 The MCP field `get_format_guide.blender.release` identifies the signed release.
-Baked shadows, repeating photos, fixed leaves and mesh levels need app 0.42 or later. Check that riders have it.
+A map with meshes needs app 0.44 or later: an older app shows the road without these meshes. Check that riders have it.
 Use the [verified installer](https://veloji.com/routes#creator-release). For a test, choose its isolated
 Blender option. Keep the same profile and both printed environment variables for every Blender process.
 Avoid `--factory-startup` because Blender would ignore the enabled extension.
@@ -36,6 +36,7 @@ Use `v.help()`, `v.guide("materials")` and `v.guide("visual-parts")`. Check ok o
 2. Check `v.summary()`, `v.where(at_m)` and `v.route_info(from_m,to_m)`. For a new project use `v.create_project(absolute_blend)`.
    Keep the .veloji working folder and relative texture and PLY paths beside the file. Use short paths on Windows.
 3. Link mesh objects to VLJ_Scenery, excluding preview roads. Use `v.set_material`. After editing points call `v.sync_route()`.
+   Settle the line and the ride widths with `v.guide("road")`.
    Use `v.add_segment(name,from_m,to_m)` or `v.set_credits(credits)` as needed.
 4. Require `v.validate()["accepted"]`. Save and build with `v.build_project(absolute_blend)`. Poll `v.build_status(job)`.
    Resolve the result folder relative to the .blend. Run `v.inspect(folder)` and poll `v.job_status(job)`.
@@ -157,11 +158,12 @@ even when all mesh files are reused.
 
 ### Surface detail
 
-For a tiling photo or baked shadows (app 0.42+) use `v.surface_plan()` and `v.guide("native-surfaces")`.
+For a tiling photo or baked shadows use `v.surface_plan()` and `v.guide("native-surfaces")`.
 Agents choose meshes for `v.native_repeat()` or `v.bake_shadows()` by name, without Blender selection.
 
 Default to 2K (2048 px long edge) on prominent slopes, terrain and road surfaces when the source
 and budget allow. Keep proportions. Never upscale. Use 1K or less for minor assets, 4K rarely.
+What a build weighs, and lighter pictures: `v.guide("download-size")`.
 The exporter preserves dimensions and generates full mipmaps for material textures automatically.
 Veloji filters them. Mesh LOD affects geometry. For hand-made levels see `v.guide("mesh-lods")`. Use
 `veloji_draw_mm` for draw distance and `veloji_need_mm` for route ranges in mm.
@@ -203,9 +205,8 @@ Make the first UV map (UV0) active for rendering. The preview and game draw both
 0.30 is hidden and the rest is opaque. The cutoff is fixed. Check `validate()` for fully hidden or
 opaque masks. Keep cards close to the visible outline and limit overlap.
 
-The app lights this material and ignores vertex colours. It needs app 0.41+. For leaves with your own light
-in the vertex colours choose **Fixed Leaves**, `mat.billboard@1` (app 0.42+): see `v.guide("materials")`.
-Older apps draw both as solid `mat.plain@1` faces, so check what riders have before sharing.
+The app lights this material and ignores vertex colours. For leaves with your own light
+in the vertex colours choose **Fixed Leaves**, `mat.billboard@1`: see `v.guide("materials")`.
 Shader-only changes to opacity and UV mapping do not change the export.
 
 Put splat blocks in `VLJ_Splats` with `veloji_type` set to `splat_block`. Each of `veloji_fine`, `veloji_coarse`
@@ -241,7 +242,8 @@ height h and wall size L × H in metres. After scaling, remap. Check procedural 
 
 ## repeat-ground
 
-For app 0.42+ use `v.native_repeat()`, which adds no geometry. For older apps use offline Repeat.
+Use `v.native_repeat()`, which adds no geometry. Offline Repeat keeps `mat.ground@1`: use it only for a tiling
+photo whose alpha marks water.
 
 `mat.ground@1` clamps UV0 to 0..1. Ground alpha marks water, so use zero for dry land. Pad atlas
 islands with matching edge pixels for mip levels. For offline Repeat, use one static mesh, one

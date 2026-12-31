@@ -1,7 +1,7 @@
 # Repeating photos and baked shadows
 
-Riders need app 0.42 or later. Older apps draw a plain surface instead. Check v.hello() and v.status()
-before edits. Work on the saved project. Choose meshes by name, independently of Blender selection.
+Riders need app 0.44 or later: an older app shows the road without these meshes. Check v.hello() and
+v.status() before edits. Work on the saved project. Choose meshes by name, independently of Blender selection.
 How dark shade should be and where it belongs is in the scenery guide, chapter light.
 
 1. Call v.surface_plan(). Follow next with v.surface_plan(offset=next) until next is None.

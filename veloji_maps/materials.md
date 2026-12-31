@@ -17,7 +17,8 @@ suits what, and how the app lights it, is in the scenery guide, chapter headset.
 | `mat.baked@1` | 0.42 | a tiling photo and baked shadows | UV0, UV1 in 0..1, `photo` (8192), `shadow` (4096). See `v.bake_shadows()` |
 | `mat.billboard@1` | 0.42 | leaves with your own light, fixed | UV0, `photo` with alpha (sRGB, 2048), `Color` for the light |
 
-An older app draws `mat.plain@1` in place of a material it does not know, so leaves become solid cards.
+App is the version that brought the material. A map with meshes needs app 0.44 or later: an older app shows the road
+without these meshes.
 Blender's preview shows photos, painted colours and cutouts. Asphalt and concrete are one flat colour there: the
 app draws their grain, and windows on walls. If the dry parts of a ground photo look black in Blender, set the image's Alpha to Channel Packed:
 the export is the same.

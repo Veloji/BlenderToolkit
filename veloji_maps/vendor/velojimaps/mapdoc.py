@@ -93,11 +93,7 @@ def from_source(files, notices=None):
     closed = bool(route["closed"])
     points = [tuple(p) for p in src.points]
     half = route["half_width_mm"]
-    widths = None
-    if src.point_widths is not None or route["stretches"]:
-        widths = [list(w) for w in src.point_widths] if src.point_widths is not None else [[half, half] for _ in points]
-        dist, _ = distance.dist_mm(points, closed)
-        compiler.apply_stretches(dist, [s[:4] for s in route["stretches"]], widths)
+    widths = compiler.ride_widths(src, distance.dist_mm(points, closed)[0])
     f = src.frame
     frame_tree = tree["frame"]
     vmap = {"veloji_schema": VERSION, "veloji_map_id": "", "veloji_source_format": src.source_format,

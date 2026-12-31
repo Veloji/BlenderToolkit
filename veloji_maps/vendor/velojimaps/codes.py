@@ -50,7 +50,8 @@ MOVE_CODES = frozenset({
 
 # The checks of a compiled route (design_trackA 6.5): warnings, and checks_capped when a check stopped early.
 CHECK_CODES = frozenset({
-    "comfort_steep", "comfort_sharp_turn", "uturn", "self_overlap", "elevation_spike", "checks_capped",
+    "comfort_steep", "comfort_sharp_turn", "comfort_kink", "width_step", "uturn", "self_overlap", "elevation_spike",
+    "checks_capped",
 })
 
 # The visual parts (FV/VISUAL.md section 9; S1.1, S1.8): the checks of every visual file, the gzip profile, each format,
@@ -75,7 +76,7 @@ VISUAL_CODES = frozenset({
 # The reference writer's and the add-on's refusals while they read visual parts from a scene (S7a), and two warnings.
 VISUAL_BUILD_CODES = frozenset({
     "splat_file_missing", "splat_file_hash", "splat_file_count", "image_packed", "matrix_not_similarity", "mesh_ngon",
-    "file_not_saved", "hidden_road_no_ground", "texture_encoder_missing",
+    "file_not_saved", "hidden_road_no_ground", "texture_encoder_missing", "image_name_twice",
     "splat_file_format",                    # a PLY file the writer cannot read (S3.4.2): not binary little-endian
                                             # float32 by name, a property missing, the data length wrong
 })

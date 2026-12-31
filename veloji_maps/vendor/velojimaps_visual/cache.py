@@ -240,18 +240,19 @@ class BuildCache:
                 self.put(recipe, index.visual_file(fmt, raw))
         return raw_files
 
-    def mesh_files(self, slots, placement, generate, *, prepared=False):
-        """Mesh pieces depend on the author arrays and on the placement used by the world-grid split."""
+    def mesh_files(self, slots, settings, generate, *, prepared=False):
+        """Mesh pieces depend on the author arrays, on the placement used by the world-grid split and on how fine the
+        numbers are written."""
         from velojimaps_visual import index
-        group = key("mesh", "vmesh@1", {"placement": placement}, [mesh_fingerprint(s) for s in slots])
+        group = key("mesh", "vmesh@2", settings, [mesh_fingerprint(s) for s in slots])
         groups = self.data.setdefault("meshGroups", {})
         recipes = groups.get(group)
         items = [self.lookup(k) for k in recipes] if recipes else []
         if not items or not all(items):
             raw_files = generate()
-            recipes = [key("mesh", "vmesh@1", {"part": i, "parts": len(raw_files)}, [group])
+            recipes = [key("mesh", "vmesh@2", {"part": i, "parts": len(raw_files)}, [group])
                        for i in range(len(raw_files))]
-            items = [self.put(recipe, index.visual_file("vmesh@1", raw))
+            items = [self.put(recipe, index.visual_file("vmesh@2", raw))
                      for recipe, raw in zip(recipes, raw_files)]
             groups[group] = recipes
             if not prepared:

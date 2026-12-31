@@ -123,3 +123,8 @@ SHAPE_SPACING_STEP_MM = 500               # the spacing grows in 0.5 m steps to 
 SHAPE_PRIVACY_MAX_MM = 10_000_000         # map.source.schema.json shapedFrom.trimmedM
 SHAPE_TURN_DEGREES = 20                   # a point that turns more is kept (RouteConverter's --keep-shape)
 SHAPE_SMOOTHING_SIGMA_MM = 10_000         # Gaussian smoothing of the heights (M17)
+SHAPE_LINE_SIGMA_MM = 3_000               # Gaussian smoothing of the line itself (shaper 1.4.0)
+SHAPE_LINE_SHIFT_MAX_MM = 500             # no point of the line moves further than this
+
+# --- The ride widths a tool writes (a comfort rule, no format rule) ---
+RIDE_WIDTH_RAMP_MM_PER_M = 40             # 4 cm of width for each metre ridden turns nobody's view

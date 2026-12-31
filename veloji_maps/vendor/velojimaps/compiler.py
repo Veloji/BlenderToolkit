@@ -254,14 +254,11 @@ def _build(src, result, map_id, revision, staff, allow_open_route, compiler_name
 
     # Widths: the points file's own, then the stretches in order; points without one get the ride half width.
     half = route["half_width_mm"]
-    widths = None
-    if src.point_widths is not None or route["stretches"]:
-        widths = [list(w) for w in src.point_widths] if src.point_widths is not None else [[half, half] for _ in points]
-        for lo, hi, left, right, stretch_at in route["stretches"]:
-            if not closed and hi < lo:
-                fail("schema", stretch_at, detail="a stretch wraps only on a loop")
-        stop()
-        apply_stretches(dist, [s[:4] for s in route["stretches"]], widths)
+    for lo, hi, _, _, stretch_at in route["stretches"]:
+        if not closed and hi < lo:
+            fail("schema", stretch_at, detail="a stretch wraps only on a loop")
+    stop()
+    widths = ride_widths(src, dist)
 
     # Gates: at least 5 m from each other and from the start grid's rows (validation policy, ROUTE_PROFILE.md 7).
     steering = dict(vrp.DEFAULT_STEERING)
@@ -425,6 +422,17 @@ def apply_stretches(dist, stretches, widths):
         else:
             paint(bisect.bisect_left(dist, lo), n, (left, right))
             paint(0, bisect.bisect_left(dist, hi), (left, right))
+
+
+def ride_widths(src, dist):
+    """[left, right] mm of every point of a loaded source, its stretches applied, or None where the whole route has
+    its ride half width."""
+    if src.point_widths is None and not src.route["stretches"]:
+        return None
+    half = src.route["half_width_mm"]
+    widths = [list(w) for w in src.point_widths] if src.point_widths is not None else [[half, half] for _ in src.points]
+    apply_stretches(dist, [s[:4] for s in src.route["stretches"]], widths)
+    return widths
 
 
 def _apart(a, b, length, closed):

@@ -1,4 +1,5 @@
-"""The mesh writer: faces to vmesh@1 files (FV/VISUAL.md section 3).
+"""The mesh writer: faces to vmesh@2 files. plain_files gives the plain bytes (vmesh@1, FV/VISUAL.md section 3), which
+pack2.py packs: the app reads packed files from 0.44.
 
 The input is a mesh as Blender holds it: vertex positions (metres, the map frame relative to the mesh's placement),
 the corners of the faces (each corner a vertex index; faces of 3 or 4 corners, one after another), and per corner the
@@ -7,9 +8,10 @@ writes them (uv_from_blender turns Blender's into the file's); a colour is a flo
 
 - A quad a, b, c, d is cut along its shorter diagonal, a-c or b-d (squared lengths in binary64), ties to a-c:
   (a, b, c), (a, c, d) or (a, b, d), (b, c, d). Triangles keep the faces' order and winding.
-- Corners become vertices by their stored values (the vertex, the octahedral normal, the tangent with its sign, UV0,
-  UV1 and UV2), in order of first corner; a vertex takes the colour of its first corner.
+- Corners become vertices by their stored values, all of them, in order of first corner.
 - Normals and tangents are written octahedral, snorm16 rounded half away from zero, computed in binary64.
+- build_groups writes lean meshes (lean.py): numbers as fine as the app can show for the material. mesh_files alone
+  takes the numbers it is given.
 - A mesh over a cap (262,144 vertices, 1,048,576 indices, or a file over 32 MiB raw or 16 MiB stored) is cut on a
   256 m grid of triangle centres in the map frame, cells in row-major order (north rows from south to north, east
   columns from west to east inside a row); each piece is one file of the same mesh. A cell that is still over a cap is
@@ -21,7 +23,7 @@ import struct
 import numpy as np
 
 from velojimaps import limits
-from velojimaps_visual import VisualError, gz
+from velojimaps_visual import VisualError, gz, lean, pack2
 
 F32 = np.float32
 MAGIC = b"VMSH"
@@ -94,12 +96,12 @@ def _triangles(pos, corners, sizes):
 
 
 class _Corners:
-    """Every corner's stored values, and the key that makes corners one vertex."""
+    """Every corner's stored values, which together are the key that makes corners one vertex."""
 
     def __init__(self, pos, corners, normals, uv0, uv1, uv2, colours, tangents, signs):
         self.vertex = corners
         self.pos = pos
-        self.nrm = octahedral(normals)
+        self.nrm = normals
         self.uv0 = uv0
         self.uv1 = uv1
         self.uv2 = uv2
@@ -109,12 +111,8 @@ class _Corners:
         else:
             sign = np.where(np.asarray(signs, np.float64) < 0, -32767, 32767).astype(np.int16)
             self.tan = np.concatenate([octahedral(tangents), sign[:, None], np.zeros((len(sign), 1), np.int16)], 1)
-        parts = [corners.astype("<i8").view(np.uint8).reshape(len(corners), -1),
-                 self.nrm.astype("<i2").view(np.uint8).reshape(len(corners), -1)]
-        for extra in (self.tan, uv0, uv1, uv2):
-            if extra is not None:
-                little = extra.astype("<i2" if extra.dtype == np.int16 else "<f4")
-                parts.append(np.ascontiguousarray(little).view(np.uint8).reshape(len(corners), -1))
+        parts = [np.ascontiguousarray(values).view(np.uint8).reshape(len(corners), -1)
+                 for values in (pos[corners], self.nrm, self.tan, uv0, uv1, uv2, self.col) if values is not None]
         key = np.ascontiguousarray(np.concatenate(parts, 1))
         self.key = key.view(np.dtype((np.void, key.shape[1]))).ravel()
         self.flags = ((FLAG_UV1 if uv1 is not None else 0) | (FLAG_COLOUR if colours is not None else 0)
@@ -154,8 +152,7 @@ def _encode(c, tris):
 def _fits(raw):
     if raw is None or len(raw) > RAW_MAX:
         return False
-    codec, stored = gz.stored(raw)
-    return len(stored) <= STORED_MAX
+    return len(raw) <= STORED_MAX or len(gz.stored(raw)[1]) <= STORED_MAX
 
 
 def _map_points(points, placement):
@@ -172,9 +169,15 @@ def _map_points(points, placement):
     return origin + s * rotated
 
 
-def mesh_files(positions, corners, face_sizes, normals, uv0, uv1=None, uv2=None, colours=None, tangents=None,
-               signs=None, placement=None):
-    """The raw bytes of the vmesh@1 files of one mesh, in order (one file, or the pieces of the grid split)."""
+def mesh_files(*args, **kw):
+    """The raw bytes of the vmesh@2 files of one mesh, in order. It takes what plain_files takes."""
+    return [pack2.pack(raw) for raw in plain_files(*args, **kw)]
+
+
+def plain_files(positions, corners, face_sizes, normals, uv0, uv1=None, uv2=None, colours=None, tangents=None,
+                signs=None, placement=None, recipe=lean.EXACT, frame=None):
+    """The raw bytes of one mesh as vmesh@1 files, in order (one file, or the pieces of the grid split). recipe and
+    frame (lean.py) say how fine the numbers are, and where the vertices stand if not relative to the placement."""
     pos = np.ascontiguousarray(positions, dtype=F32).reshape(-1, 3)
     corners = np.asarray(corners, np.int64).ravel()
     sizes = np.asarray(face_sizes, np.int64).ravel()
@@ -210,8 +213,11 @@ def mesh_files(positions, corners, face_sizes, normals, uv0, uv1=None, uv2=None,
             u is not None and not np.isfinite(u).all() for u in (uv0, uv1, uv2)):
         raise VisualError("mesh_value", "a position or UV that is not finite")
     tris = _triangles(pos, corners, sizes)
-    c = _Corners(pos, corners, normals, uv0, uv1, uv2, colours, tangents,
-                 None if signs is None else np.asarray(signs).ravel())
+    if not recipe["tangents"]:
+        tangents = signs = None
+    c = _Corners(pos if frame is None else lean.places(positions, placement, frame), corners,
+                 lean.normals(octahedral(normals), recipe["normalBits"]), lean.uvs(uv0, recipe["uv0"]),
+                 lean.uvs(uv1, recipe["uv1"]), uv2, colours, tangents, None if signs is None else np.asarray(signs).ravel())
     whole, counts = _encode(c, tris)
     if counts[0] < 3:
         raise VisualError("mesh_count", f"{counts[0]} vertices")
@@ -237,8 +243,13 @@ def mesh_files(positions, corners, face_sizes, normals, uv0, uv1=None, uv2=None,
     return pieces
 
 
+def file_format(raw):
+    """vmesh@1 or vmesh@2, from the header they share."""
+    return f"vmesh@{raw[4]}"
+
+
 def file_vertices(raw):
-    """V of one vmesh@1 file."""
+    """V of one mesh file, which stands at the same place in both formats."""
     return struct.unpack_from("<I", raw, 8)[0]
 
 
@@ -268,7 +279,7 @@ def _bake_slot(slot, matrix):
     return out
 
 
-def _group_files(slots, place):
+def _group_files(slots, place, recipe, frame):
     if len(slots) == 1:
         data = slots[0]
     else:
@@ -298,11 +309,12 @@ def _group_files(slots, place):
         uv0 = np.zeros((len(data["corners"]), 2), dtype=F32)
     return mesh_files(data["positions"], data["corners"], data["faceSizes"], data["normals"], uv0,
                       data.get("uv1"), data.get("uv2"), data.get("colours"), data.get("tangents"), data.get("signs"),
-                      placement=place)
+                      placement=place, recipe=recipe, frame=frame)
 
 
-def build_groups(objects, *, cache=None, prepared=False):
-    """One material per output row. Combine member geometry in authored object order."""
+def build_groups(objects, *, cache=None, prepared=False, recipes=None):
+    """One material per output row. Combine member geometry in authored object order. recipes (lean.recipes) say what to
+    keep of each material's meshes: everything where there is none."""
     from velojimaps.visual import placement
     from velojimaps_visual.source import check_mesh_lods, is_similarity
 
@@ -331,7 +343,10 @@ def build_groups(objects, *, cache=None, prepared=False):
             else:
                 place = placement.from_map_basis((0, 0, 0), np.eye(3), 1)
                 slots = [_bake_slot(slot, np.asarray(o["matrix"], np.float64)) for o, slot in members]
-            code = placement.check(place)
+            recipe = (recipes or {}).get(material, lean.EXACT)
+            # The frame of a row is one for every level and piece of it.
+            frame = lean.frame(slots, place)
+            code = placement.check(frame["placement"])
             if code:
                 raise VisualError(code, group)
             name = group
@@ -343,7 +358,6 @@ def build_groups(objects, *, cache=None, prepared=False):
                     if name not in used_names:
                         used_names.add(name)
                         break
-            # Choose the frame above using every level, then encode each level separately.
             levels = {}
             for (obj, _), slot in zip(members, slots):
                 levels.setdefault(obj.get("lodFromMm", 0), []).append(slot)
@@ -352,12 +366,19 @@ def build_groups(objects, *, cache=None, prepared=False):
             needed = [list(r) for r in own] if all(o["needMm"] for o, _ in members) else []
             draws = [o["drawMm"] for o, _ in members]
 
+            def generate(batch):
+                try:
+                    return _group_files(batch, place, recipe, frame)
+                except VisualError as error:
+                    raise VisualError(error.code, f"{group}: {error.detail}") from error
+
             def encode(batch):
                 if cache is None:
-                    return _group_files(batch, place)
-                return cache.mesh_files(batch, place, lambda: _group_files(batch, place), prepared=prepared)
+                    return generate(batch)
+                settings = {"placement": place, "recipe": recipe, "frame": frame}
+                return cache.mesh_files(batch, settings, lambda: generate(batch), prepared=prepared)
 
-            row = {"id": name, "material": material, "placement": place, "files": encode(levels.pop(0)),
+            row = {"id": name, "material": material, "placement": frame["placement"], "files": encode(levels.pop(0)),
                    "members": [o["name"] for o, _ in members], "ground": any(o["ground"] for o, _ in members),
                    "needMm": needed, "drawMm": max(draws) if all(v is not None for v in draws) else None}
             if levels:
